@@ -384,6 +384,7 @@ renaming_operations = {}
 # 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
 # 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
 # ----------------------------------------
+
 def detect_quality(file_name):
     quality_order = {"360p": 0, "480p": 1, "720p": 2, "1080p": 3, "1440p": 4, "2160p": 5, "4k": 6}
     match = re.search(r"(360p|480p|720p|1080p|1440p|2160p|4k)\b", file_name, re.IGNORECASE)
@@ -615,6 +616,29 @@ def extract_audio_info(filename):
 # 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
 # 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
 # ----------------------------------------
+def extract_clean_title(filename: str):
+    name, _ = os.path.splitext(filename)
+
+    remove_patterns = [
+        r'\bS\d+E\d+\b',
+        r'\bSeason\s*\d+\b',
+        r'\bEP?\d+\b',
+        r'\b(360p|480p|720p|1080p|1440p|2160p|4k)\b',
+        r'\b(web[-_. ]?dl|webrip|bluray|hdrip)\b',
+        r'\b(netflix|amazon|prime|hotstar)\b',
+        r'\b(x264|x265|hevc|aac|ddp?|atmos)\b',
+        r'\b(hindi|english|dual|multi)\b',
+    ]
+
+    for pat in remove_patterns:
+        name = re.sub(pat, '', name, flags=re.IGNORECASE)
+
+    name = re.sub(r'[._\-]+', ' ', name)
+    name = re.sub(r'\s+', ' ', name).strip()
+
+    return name
+
+#END HERE
 def extract_quality(filename):
     """Extract video quality from filename."""
     patterns = [
@@ -681,6 +705,9 @@ async def auto_rename_files(client, message):
                 file_name = message.video.file_name or "video"
                 file_size = message.video.file_size
                 media_type = "video"
+                
+            clean_title = extract_clean_title(file_name)
+
             elif message.audio:
                 file_id = message.audio.file_id
                 file_name = message.audio.file_name or "audio"
@@ -735,7 +762,15 @@ async def auto_rename_files(client, message):
 
             season_value_formatted = str(season_number).zfill(2) if season_number is not None else "01"
             episode_value_formatted = str(episode_number).zfill(2) if episode_number is not None else "01"
-
+ #START       
+            # Replace {filename} with CLEAN series title only
+            template = re.sub(
+                r'\{filename\}',
+                clean_title,
+                format_template,
+                flags=re.IGNORECASE
+            )
+#END
             template = re.sub(r'S(?:Season|season|SEASON)(\d+)', f'S{season_value_formatted}', format_template, flags=re.IGNORECASE)
 
             season_replacements = [
