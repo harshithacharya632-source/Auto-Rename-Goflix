@@ -19,7 +19,7 @@ class Config(object):
     PORT = os.environ.get("PORT", "8980")
 
     # database config
-    DB_NAME = os.environ.get("DB_NAME", "Cluster0")     
+    DB_NAME = os.environ.get("DB_NAME", "Joogoflixbot")     
     DB_URL  = os.environ.get("DB_URL", "")
  
     # other configs
