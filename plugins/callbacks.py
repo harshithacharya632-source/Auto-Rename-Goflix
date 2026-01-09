@@ -62,7 +62,7 @@ async def cb_handler(client, query: CallbackQuery):
                 disable_web_page_preview=True,
                 reply_markup=InlineKeyboardMarkup([
                     [InlineKeyboardButton("• ᴍʏ ᴀʟʟ ᴄᴏᴍᴍᴀɴᴅs •", callback_data='help')],
-                    [InlineKeyboardButton('• ᴜᴘᴅᴀᴛᴇs', url='https://t.me/RexBots_Official'), InlineKeyboardButton('sᴜᴘᴘᴏʀᴛ •', url='https://t.me/trendi_Backup')],
+                    [InlineKeyboardButton('• ᴜᴘᴅᴀᴛᴇs', url='https://t.me/trendi_Backup'), InlineKeyboardButton('sᴜᴘᴘᴏʀᴛ •', url='https://t.me/trendi_Backup')],
                     [InlineKeyboardButton('• ᴀʙᴏᴜᴛ', callback_data='about'), InlineKeyboardButton('Dᴇᴠᴇʟᴏᴘᴇʀ •', url='https://t.me/Goflix_AdminBot')]
                 ])
             )
