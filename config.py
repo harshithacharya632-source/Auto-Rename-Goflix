@@ -20,7 +20,7 @@ class Config(object):
 
     # database config
     DB_NAME = os.environ.get("DB_NAME", "Cluster0")     
-    DB_URL  = os.environ.get("DB_URL", "mongodb+srv://harshithacharya8:Iofufp2aQT3saMJm@cluster0.audaoev.mongodb.net/?retryWrites=true&w=majority&appName=Cluster0")
+    DB_URL  = os.environ.get("DB_URL", "")
  
     # other configs
     ADMIN_URL = ""
