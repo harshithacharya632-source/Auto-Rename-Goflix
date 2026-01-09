@@ -823,10 +823,14 @@ async def auto_rename_files(client, message):
 
             for pattern in quality_patterns:
                 template = pattern.sub(quality_replacement, template)
-
+            
+            # ✅ ADD ONLY THIS LINE
+            template = re.sub(r'\{filename\}', clean_title, template, flags=re.IGNORECASE)
+            
             template = re.sub(r'\[\s*\]', '', template)
             template = re.sub(r'\(\s*\)', '', template)
             template = re.sub(r'\{\s*\}', '', template)
+
 
             _, file_extension = os.path.splitext(file_name)
 
