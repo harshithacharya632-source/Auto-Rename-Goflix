@@ -696,37 +696,40 @@ async def auto_rename_files(client, message):
         #clean_title = extract_clean_title(file_name)
 
             # Correctly identify file properties and initial media type
+            # Correctly identify file properties and initial media type
             if message.document:
                 file_id = message.document.file_id
                 file_name = message.document.file_name
                 file_size = message.document.file_size
                 media_type = "document"
+            
             elif message.video:
                 file_id = message.video.file_id
                 file_name = message.video.file_name or "video"
                 file_size = message.video.file_size
                 media_type = "video"
-
-           elif message.audio:
+            
+            elif message.audio:
                 file_id = message.audio.file_id
                 file_name = message.audio.file_name or "audio"
                 file_size = message.audio.file_size
                 media_type = "audio"
+            
             else:
                 return await message.reply_text("Unsupported file type")
             
-            # ✅ ADD THIS PART (ONLY ONCE)
+            # ✅ AFTER if / elif / else IS CLOSED
             if not file_name:
                 await message.reply_text("Could not determine file name.")
                 return
             
             clean_title = extract_clean_title(file_name)
             
-            # ✅ KEEP THIS AS IT IS
             if file_id in renaming_operations:
                 if (datetime.now() - renaming_operations[file_id]).seconds < 10:
                     return
             renaming_operations[file_id] = datetime.now()
+
 
                     
             file_info = {
