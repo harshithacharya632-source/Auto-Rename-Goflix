@@ -756,9 +756,9 @@ async def auto_rename_files(client, message):
                 else:
                     media_type = "video"
 
-            if await check_anti_nsfw(file_name, message):
-                await message.reply_text("NSFW ᴄᴏɴᴛᴇɴᴛ ᴅᴇᴛᴇᴄᴛᴇᴅ. Fɪʟᴇ ᴜᴘʟᴏᴀᴅ ʀᴇᴊᴇᴄᴛᴇᴅ.")
-                return
+         #   if await check_anti_nsfw(file_name, message):
+         #       await message.reply_text("NSFW ᴄᴏɴᴛᴇɴᴛ ᴅᴇᴛᴇᴄᴛᴇᴅ. Fɪʟᴇ ᴜᴘʟᴏᴀᴅ ʀᴇᴊᴇᴄᴛᴇᴅ.")
+          #      return
 
             episode_number = extract_episode_number(file_name)
             season_number = extract_season_number(file_name)
