@@ -47,6 +47,15 @@ thread_pool = ThreadPoolExecutor(max_workers=4)
 # ----------------------------------------
 # ========== Decorators ==========
 
+def get_elapsed_time(start_time):
+    elapsed = int(time.time() - start_time)
+    mins, secs = divmod(elapsed, 60)
+    hours, mins = divmod(mins, 60)
+    if hours:
+        return f"{hours:02d}:{mins:02d}:{secs:02d}"
+    return f"{mins:02d}:{secs:02d}"
+
+
 def check_ban(func):
     @wraps(func)
     async def wrapper(client, message, *args, **kwargs):
