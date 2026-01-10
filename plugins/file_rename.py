@@ -379,9 +379,12 @@ logging.basicConfig(level=logging.INFO)
 active_sequences = {}
 message_ids = {}
 renaming_operations = {}
-user_total_files = {}
-user_done_files = {}
-progress_messages = {}
+
+# ===== FILE PROGRESS TRACKING =====
+user_total_files = {}      # how many files user sent
+user_done_files = {}       # how many files completed
+progress_messages = {}    # single pinned progress message per user
+
 
 
 # ----------------------------------------
