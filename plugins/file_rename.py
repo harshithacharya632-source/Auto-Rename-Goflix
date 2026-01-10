@@ -645,83 +645,154 @@ async def start_sequence(client, message: Message):
         message_ids[user_id] = []
         msg = await message.reply_text("Sᴇǫᴜᴇɴᴄᴇ sᴛᴀʀᴛᴇᴅ! Sᴇɴᴅ ʏᴏᴜʀ ғɪʟᴇs ɴᴏᴡ ʙʀᴏ....Fᴀsᴛ")
         message_ids[user_id].append(msg.id)
-
+#########
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
 @check_ban
 @check_verification
 @check_fsub
 async def auto_rename_files(client, message):
-    """Main handler for auto-renaming files"""
     async with Semaphore:
-        # Initialize variables at the start to avoid UnboundLocalError
-        msg = None 
+
+        # ===== DO NOT SKIP THESE =====
+        msg = None
         download_path = None
         metadata_path = None
         output_path = None
         input_path = None
-        
+
         try:
             user_id = message.from_user.id
             user = message.from_user
+
             format_template = await rexbots.get_format_template(user_id)
             media_preference = await rexbots.get_media_preference(user_id)
-        
+
             if not format_template:
-                await message.reply_text("Pʟᴇᴀsᴇ Sᴇᴛ Aɴ Aᴜᴛᴏ Rᴇɴᴀᴍᴇ Fᴏʀᴍᴀᴛ Fɪʀsᴛ Usɪɴɢ /autorename")
+                await message.reply_text(
+                    "Pʟᴇᴀsᴇ Sᴇᴛ Aɴ Aᴜᴛᴏ Rᴇɴᴀᴍᴇ Fᴏʀᴍᴀᴛ Fɪʀsᴛ Usɪɴɢ /autorename"
+                )
                 return
-        
-            # Correctly identify file properties and initial media type
+
+            # ================= PROGRESS INIT (ONCE) =================
+            if user_id not in user_total_files:
+                user_total_files[user_id] = 0
+                user_done_files[user_id] = 0
+
+                progress_messages[user_id] = await message.reply_text(
+                    "📦 Processing : 01\n"
+                    "📤 Sent files : 0\n"
+                    "⏳ Remaining : 0\n"
+                    "✅ Done      : 00"
+                )
+
+            # ================= FILE RECEIVED =================
+            user_total_files[user_id] += 1
+
+            total = user_total_files[user_id]
+            done = user_done_files[user_id]
+            remaining = total - done
+
+            try:
+                await progress_messages[user_id].edit_text(
+                    "📦 Processing : 01\n"
+                    f"📤 Sent files : {total}\n"
+                    f"⏳ Remaining : {remaining}\n"
+                    f"✅ Done      : {str(done).zfill(2)}"
+                )
+            except:
+                pass
+
+            # ================= MEDIA DETECTION =================
             if message.document:
-                file_id = message.document.file_id
                 file_name = message.document.file_name
                 file_size = message.document.file_size
                 media_type = "document"
+                input_path = message.document.file_id
+
             elif message.video:
-                file_id = message.video.file_id
-                file_name = message.video.file_name or "video"
+                file_name = message.video.file_name or "video.mkv"
                 file_size = message.video.file_size
                 media_type = "video"
+                input_path = message.video.file_id
+
             elif message.audio:
-                file_id = message.audio.file_id
-                file_name = message.audio.file_name or "audio"
+                file_name = message.audio.file_name or "audio.mp3"
                 file_size = message.audio.file_size
                 media_type = "audio"
+                input_path = message.audio.file_id
+
             else:
-                return await message.reply_text("Unsupported file type")
-                
-            if not file_name:
-                await message.reply_text("Could not determine file name.")
                 return
 
-            if file_id in renaming_operations:
-                if (datetime.now() - renaming_operations[file_id]).seconds < 10:
-                    return
-            renaming_operations[file_id] = datetime.now()
-                    
-            file_info = {
-                "file_id": file_id,
-                "file_name": file_name,
-                "message": message,
-                "episode_num": extract_episode_number(file_name)
-            }
+            # ================= RENAME LOGIC =================
+            clean_title = extract_clean_title(file_name)
+            season = extract_season_number(file_name) or 1
+            episode = extract_episode_number(file_name) or 1
+            quality = extract_quality(file_name) or ""
 
-            if user_id in active_sequences:
-                active_sequences[user_id].append(file_info)
-                reply_msg = await message.reply_text("Wᴇᴡ...ғɪʟᴇs ʀᴇᴄᴇɪᴠᴇᴅ ɴᴏᴡ ᴜsᴇ /end_sequence ᴛᴏ ɢᴇᴛ ʏᴏᴜʀ ғɪʟᴇs...!!")
-                message_ids[user_id].append(reply_msg.id)
-                return
+            new_name = format_template
+            new_name = re.sub(r"\{filename\}", clean_title, new_name, flags=re.I)
+            new_name = re.sub(r"\{season\}", str(season).zfill(2), new_name, flags=re.I)
+            new_name = re.sub(r"\{episode\}", str(episode).zfill(2), new_name, flags=re.I)
+            new_name = re.sub(r"\{quality\}", quality, new_name, flags=re.I)
 
-            if media_preference:
-                media_type = media_preference
-            else:
-                # Fallback to intelligent guessing if no preference is set
-                if file_name.endswith((".mp4", ".mkv", ".avi", ".webm")):
-                    media_type = "document"
-                elif file_name.endswith((".mp3", ".flac", ".wav", ".ogg")):
-                    media_type = "audio"
-                else:
-                    media_type = "video"
+            ext = os.path.splitext(file_name)[1]
+            new_file_name = f"{new_name}{ext}"
 
+            user_folder = f"downloads/{user_id}"
+            os.makedirs(user_folder, exist_ok=True)
+
+            download_path = f"{user_folder}/{new_file_name}"
+            output_path = download_path
+            metadata_path = download_path  # kept for compatibility
+
+            # ================= DOWNLOAD =================
+            msg = await message.reply_text("⬇️ Downloading...")
+            input_path = await client.download_media(message, file_name=download_path)
+
+            # ================= UPLOAD =================
+            await msg.edit("⬆️ Uploading...")
+
+            if media_type == "document":
+                await client.send_document(message.chat.id, output_path, caption=new_file_name)
+            elif media_type == "video":
+                await client.send_video(message.chat.id, output_path, caption=new_file_name)
+            elif media_type == "audio":
+                await client.send_audio(message.chat.id, output_path, caption=new_file_name)
+
+            # ================= FILE DONE =================
+            user_done_files[user_id] += 1
+
+            done = user_done_files[user_id]
+            total = user_total_files[user_id]
+            remaining = total - done
+
+            try:
+                await progress_messages[user_id].edit_text(
+                    "📦 Processing : 01\n"
+                    f"📤 Sent files : {total}\n"
+                    f"⏳ Remaining : {remaining}\n"
+                    f"✅ Done      : {str(done).zfill(2)}"
+                )
+            except:
+                pass
+
+            # ================= FINAL CLEANUP =================
+            if remaining <= 0:
+                progress_messages.pop(user_id, None)
+                user_total_files.pop(user_id, None)
+                user_done_files.pop(user_id, None)
+
+            if msg:
+                await msg.delete()
+
+            if output_path and os.path.exists(output_path):
+                os.remove(output_path)
+
+        except Exception as e:
+            if msg:
+                await msg.edit(f"❌ Error: {e}")
+########
             #if await check_anti_nsfw(file_name, message):
              #   await message.reply_text("NSFW ᴄᴏɴᴛᴇɴᴛ ᴅᴇᴛᴇᴄᴛᴇᴅ. Fɪʟᴇ ᴜᴘʟᴏᴀᴅ ʀᴇᴊᴇᴄᴛᴇᴅ.")
               #  return
