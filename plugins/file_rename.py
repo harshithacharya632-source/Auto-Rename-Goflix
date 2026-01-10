@@ -837,9 +837,10 @@ async def auto_rename_files(client, message):
     
             new_file_name = f"{template}{final_extension}"
             user_folder = str(user_id)
-            download_path = os.path.join("downloads", user_folder, new_file_name)
-            metadata_path = os.path.join("metadata", user_folder, new_file_name)
-            output_path = os.path.join("processed", user_folder, new_file_name)
+            series_folder = clean_title
+            download_path = os.path.join("downloads", user_folder, series_folder, new_file_name)
+            metadata_path = os.path.join("metadata", user_folder, series_folder, new_file_name)
+            output_path = os.path.join("processed", user_folder, series_folder, new_file_name)
 
             # Create user-specific directories
             os.makedirs(os.path.dirname(download_path), exist_ok=True)
