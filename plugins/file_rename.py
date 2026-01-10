@@ -379,6 +379,9 @@ logging.basicConfig(level=logging.INFO)
 active_sequences = {}
 message_ids = {}
 renaming_operations = {}
+user_total_files = {}
+user_done_files = {}
+
 # ----------------------------------------
 # 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
 # 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
@@ -687,8 +690,17 @@ async def auto_rename_files(client, message):
         try:
             user_id = message.from_user.id
             user = message.from_user
+        
+            # ===== STEP 3: FILE COUNT TRACKING =====
+            if user_id not in user_total_files:
+                user_total_files[user_id] = 0
+                user_done_files[user_id] = 0
+        
+            user_total_files[user_id] += 1
+        
             format_template = await rexbots.get_format_template(user_id)
             media_preference = await rexbots.get_media_preference(user_id)
+
         
             if not format_template:
                 await message.reply_text("Pʟᴇᴀsᴇ Sᴇᴛ Aɴ Aᴜᴛᴏ Rᴇɴᴀᴍᴇ Fᴏʀᴍᴀᴛ Fɪʀsᴛ Usɪɴɢ /autorename")
@@ -890,7 +902,7 @@ async def auto_rename_files(client, message):
             
             # Only add metadata if not already converted (to avoid double processing)
             if not file_extension.lower() in ['.mp4', '.m4v']:
-                await msg.edit("Nᴏᴡ ᴀᴅᴅɪɴɢ ᴍᴇᴛᴀᴅᴀᴛᴀ ᴅᴜᴅᴇ...!!")
+                await msg.edit("Nᴏᴡ ᴀᴅᴅɪɴɢ ᴍᴇᴛᴀᴅᴀᴛᴀ...!!")
                 await message.reply_chat_action(ChatAction.PLAYING)
                 try:
                     await add_metadata(file_path, metadata_path, user_id)
@@ -1094,9 +1106,30 @@ async def auto_rename_files(client, message):
                     logger.error(f"Error sending to dump channel: {e}")
                     # Do not show error to user as their file was already sent successfully
                     pass
-                    
-            await msg.delete()
+                
+                # ===== STEP 4: UPDATE PROGRESS =====
+                user_done_files[user_id] += 1
+                
+                done = user_done_files.get(user_id, 0)
+                total = user_total_files.get(user_id, 1)
+                remaining = total - done
+                
+                try:
+                    await message.reply_text(
+                        f"✅ Done {done} / {total}\n"
+                        f"⏳ Remaining: {remaining}"
+                    )
+                except Exception:
+                    pass
+                
+                # Reset counters when all files are done
+                if remaining <= 0:
+                    user_total_files.pop(user_id, None)
+                    user_done_files.pop(user_id, None)
+                
+                await msg.delete()
 
+            #
         except Exception as e:
             await msg.edit(f"❌ Eʀʀᴏʀ ᴅᴜʀɪɴɢ ʀᴇɴᴀᴍɪɴɢ: {str(e)}")
             raise
