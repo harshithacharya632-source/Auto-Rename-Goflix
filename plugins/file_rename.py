@@ -677,58 +677,110 @@ async def start_sequence(client, message: Message):
         message_ids[user_id] = []
         msg = await message.reply_text("Sᴇǫᴜᴇɴᴄᴇ sᴛᴀʀᴛᴇᴅ! Sᴇɴᴅ ʏᴏᴜʀ ғɪʟᴇs ɴᴏᴡ ....Fᴀsᴛ")
         message_ids[user_id].append(msg.id)
-
+# START HERE
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
 @check_ban
 @check_verification
 @check_fsub
 async def auto_rename_files(client, message):
-    """Main handler for auto-renaming files"""
     async with Semaphore:
-        # Initialize variables at the start to avoid UnboundLocalError
-        msg = None 
+        msg = None
         download_path = None
         metadata_path = None
-        output_path = None
-        input_path = None
-        
+
         try:
             user_id = message.from_user.id
-            user = message.from_user
 
-             ##############
-          # ===== FILE COUNTER INIT =====
+            # ================= PROGRESS INIT (ONCE) =================
             if user_id not in user_total_files:
                 user_total_files[user_id] = 0
                 user_done_files[user_id] = 0
-            
+
+                progress_messages[user_id] = await message.reply_text(
+                    "📦 Processing : 01\n"
+                    "📤 Sent files : 0\n"
+                    "⏳ Remaining : 0\n"
+                    "✅ Done      : 00"
+                )
+
+            # ================= FILE RECEIVED =================
             user_total_files[user_id] += 1
 
-            #
             total = user_total_files[user_id]
             done = user_done_files[user_id]
             remaining = total - done
-            
-            if user_id not in progress_messages:
-                progress_messages[user_id] = await message.reply_text(
+
+            # UPDATE PROGRESS (EDIT ONLY)
+            try:
+                await progress_messages[user_id].edit_text(
                     "📦 Processing : 01\n"
                     f"📤 Sent files : {total}\n"
                     f"⏳ Remaining : {remaining}\n"
                     f"✅ Done      : {str(done).zfill(2)}"
                 )
+            except:
+                pass
+
+            # ================= FILE INFO =================
+            if message.document:
+                file_name = message.document.file_name
+                file_size = message.document.file_size
+                media_type = "document"
+            elif message.video:
+                file_name = message.video.file_name or "video.mkv"
+                file_size = message.video.file_size
+                media_type = "video"
+            elif message.audio:
+                file_name = message.audio.file_name or "audio.mp3"
+                file_size = message.audio.file_size
+                media_type = "audio"
             else:
-                try:
-                    await progress_messages[user_id].edit_text(
-                        "📦 Processing : 01\n"
-                        f"📤 Sent files : {total}\n"
-                        f"⏳ Remaining : {remaining}\n"
-                        f"✅ Done      : {str(done).zfill(2)}"
-                    )
-                except:
-                    pass
+                return
+
+            # ================= DOWNLOAD =================
+            msg = await message.reply_text("Downloading...")
+            file_path = await client.download_media(message)
+
+            # ================= UPLOAD =================
+            await msg.edit("Uploading...")
+            if media_type == "document":
+                await client.send_document(message.chat.id, file_path)
+            elif media_type == "video":
+                await client.send_video(message.chat.id, file_path)
+            elif media_type == "audio":
+                await client.send_audio(message.chat.id, file_path)
+
+            await msg.delete()
+
+            # ================= DONE COUNT =================
+            user_done_files[user_id] += 1
+
+            done = user_done_files[user_id]
+            total = user_total_files[user_id]
+            remaining = total - done
+
+            try:
+                await progress_messages[user_id].edit_text(
+                    "📦 Processing : 01\n"
+                    f"📤 Sent files : {total}\n"
+                    f"⏳ Remaining : {remaining}\n"
+                    f"✅ Done      : {str(done).zfill(2)}"
+                )
+            except:
+                pass
+
+            # ================= CLEAN AFTER LAST FILE =================
+            if remaining <= 0:
+                progress_messages.pop(user_id, None)
+                user_total_files.pop(user_id, None)
+                user_done_files.pop(user_id, None)
+
+        except Exception as e:
+            if msg:
+                await msg.edit(f"❌ Error: {e}")
 
                 #
-            ##############
+            ##############   End here
             format_template = await rexbots.get_format_template(user_id)
             media_preference = await rexbots.get_media_preference(user_id)
 
