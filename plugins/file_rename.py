@@ -381,6 +381,8 @@ message_ids = {}
 renaming_operations = {}
 user_total_files = {}
 user_done_files = {}
+progress_messages = {}
+
 
 # ----------------------------------------
 # 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
@@ -695,9 +697,14 @@ async def auto_rename_files(client, message):
             if user_id not in user_total_files:
                 user_total_files[user_id] = 0
                 user_done_files[user_id] = 0
-        
-            user_total_files[user_id] += 1
-        
+            
+                progress_messages[user_id] = await message.reply_text(
+                    "📦 Processing files\n"
+                    "✅ Done: 0\n"
+                    "⏳ Remaining: calculating..."
+                )
+
+        ##############
             format_template = await rexbots.get_format_template(user_id)
             media_preference = await rexbots.get_media_preference(user_id)
 
@@ -1106,30 +1113,39 @@ async def auto_rename_files(client, message):
                     logger.error(f"Error sending to dump channel: {e}")
                     # Do not show error to user as their file was already sent successfully
                     pass
-                
-                # ===== STEP 4: UPDATE PROGRESS =====
+                #################
+                # ===== STEP 4: UPDATE PROGRESS (EDIT SAME MESSAGE) =====
                 user_done_files[user_id] += 1
                 
-                done = user_done_files.get(user_id, 0)
-                total = user_total_files.get(user_id, 1)
+                done = user_done_files[user_id]
+                total = user_total_files[user_id]
                 remaining = total - done
                 
-                try:
-                    await message.reply_text(
-                        f"✅ Done {done} / {total}\n"
+                # CREATE MESSAGE ON FIRST FILE, EDIT AFTER
+                if user_id not in progress_messages:
+                    progress_messages[user_id] = await message.reply_text(
+                        f"📦 Processing files\n"
+                        f"✅ Done: {done} / {total}\n"
                         f"⏳ Remaining: {remaining}"
                     )
-                except Exception:
-                    pass
+                else:
+                    await progress_messages[user_id].edit_text(
+                        f"📦 Processing files\n"
+                        f"✅ Done: {done} / {total}\n"
+                        f"⏳ Remaining: {remaining}"
+                    )
                 
-                # Reset counters when all files are done
+                # CLEAN AFTER LAST FILE
                 if remaining <= 0:
+                    progress_messages.pop(user_id, None)
                     user_total_files.pop(user_id, None)
                     user_done_files.pop(user_id, None)
                 
                 await msg.delete()
 
-            #
+
+
+                #
         except Exception as e:
             await msg.edit(f"❌ Eʀʀᴏʀ ᴅᴜʀɪɴɢ ʀᴇɴᴀᴍɪɴɢ: {str(e)}")
             raise
