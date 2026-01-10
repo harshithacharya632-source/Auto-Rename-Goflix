@@ -695,19 +695,40 @@ async def auto_rename_files(client, message):
         try:
             user_id = message.from_user.id
             user = message.from_user
-        
-            # ===== STEP 3: FILE COUNT TRACKING =====
+
+             ##############
+          # ===== FILE COUNTER INIT =====
             if user_id not in user_total_files:
                 user_total_files[user_id] = 0
                 user_done_files[user_id] = 0
             
-                progress_messages[user_id] = await message.reply_text(
-                    "📦 Processing files\n"
-                    "✅ Done: 0\n"
-                    "⏳ Remaining: calculating..."
-                )
+            user_total_files[user_id] += 1
 
-        ##############
+            #
+            total = user_total_files[user_id]
+            done = user_done_files[user_id]
+            remaining = total - done
+            
+            if user_id not in progress_messages:
+                progress_messages[user_id] = await message.reply_text(
+                    "📦 Processing : 01\n"
+                    f"📤 Sent files : {total}\n"
+                    f"⏳ Remaining : {remaining}\n"
+                    f"✅ Done      : {str(done).zfill(2)}"
+                )
+            else:
+                try:
+                    await progress_messages[user_id].edit_text(
+                        "📦 Processing : 01\n"
+                        f"📤 Sent files : {total}\n"
+                        f"⏳ Remaining : {remaining}\n"
+                        f"✅ Done      : {str(done).zfill(2)}"
+                    )
+                except:
+                    pass
+
+                #
+            ##############
             format_template = await rexbots.get_format_template(user_id)
             media_preference = await rexbots.get_media_preference(user_id)
 
@@ -1118,35 +1139,42 @@ async def auto_rename_files(client, message):
                     pass
                 #################
                 # ===== STEP 4: UPDATE PROGRESS (EDIT SAME MESSAGE) =====
+                # ================================
+                # FILE SUCCESSFULLY SENT TO USER
+                # ================================
+                
+                # ===== STEP 4: UPDATE PROGRESS (EDIT SAME MESSAGE) =====
                 user_done_files[user_id] += 1
                 
                 done = user_done_files[user_id]
                 total = user_total_files[user_id]
                 remaining = total - done
                 
-                # CREATE MESSAGE ON FIRST FILE, EDIT AFTER
                 if user_id not in progress_messages:
                     progress_messages[user_id] = await message.reply_text(
-                        f"📦 Processing files\n"
-                        f"✅ Done: {done} / {total}\n"
-                        f"⏳ Remaining: {remaining}"
+                        "📦 Processing : 01\n"
+                        f"📤 Sent files : {total}\n"
+                        f"⏳ Remaining : {remaining}\n"
+                        f"✅ Done      : {str(done).zfill(2)}"
                     )
                 else:
-                    await progress_messages[user_id].edit_text(
-                        f"📦 Processing files\n"
-                        f"✅ Done: {done} / {total}\n"
-                        f"⏳ Remaining: {remaining}"
-                    )
+                    try:
+                        await progress_messages[user_id].edit_text(
+                            "📦 Processing : 01\n"
+                            f"📤 Sent files : {total}\n"
+                            f"⏳ Remaining : {remaining}\n"
+                            f"✅ Done      : {str(done).zfill(2)}"
+                        )
+                    except:
+                        pass
                 
-                # CLEAN AFTER LAST FILE
+                # ===== FINAL CLEANUP =====
                 if remaining <= 0:
                     progress_messages.pop(user_id, None)
                     user_total_files.pop(user_id, None)
                     user_done_files.pop(user_id, None)
                 
                 await msg.delete()
-
-
 
                 #
         except Exception as e:
