@@ -380,13 +380,6 @@ active_sequences = {}
 message_ids = {}
 renaming_operations = {}
 
-# ===== FILE PROGRESS TRACKING =====
-user_total_files = {}      # how many files user sent
-user_done_files = {}       # how many files completed
-progress_messages = {}    # single pinned progress message per user
-
-
-
 # ----------------------------------------
 # 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
 # 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
