@@ -3,7 +3,7 @@
     "description": "Telegram Auto File Renamer Bot ",
     "logo": "https://prod.assets.earlygamecdn.com/images/Chisa.jpg?transform=Banner+Webp",
     "keywords": ["Auto Renamer Bot", "Mongo DB"],    
-    "repository": "https://github.com/abhinai2244/Auto-Rename.git",
+    "repository": "",
     "env": {
         "API_ID": {
             "description": "Your APP ID From my.telegram.org ",
@@ -43,7 +43,7 @@
             "required": false
         },
         "START_PIC": {
-            "description": "Your Bot start cmd Pic from @MT_TelegraPH_Bot",
+            "description": "Your Bot start cmd Pic from @TelegraPH_Bot",
             "value": "",
             "required": false
         }
