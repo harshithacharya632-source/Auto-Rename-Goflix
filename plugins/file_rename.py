@@ -720,7 +720,8 @@ async def auto_rename_files(client, message):
                 media_type = "audio"
             else:
                 return await message.reply_text("Unsupported file type")
-                
+           # ✅ ADD HERE (ONLY HERE)
+            clean_title = extract_clean_title(file_name)
             if not file_name:
                 await message.reply_text("Could not determine file name.")
                 return
