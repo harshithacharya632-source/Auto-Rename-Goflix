@@ -1087,46 +1087,9 @@ async def auto_rename_files(client, message):
                     logger.error(f"Error sending to dump channel: {e}")
                     # Do not show error to user as their file was already sent successfully
                     pass
-                #################
-                # ===== STEP 4: UPDATE PROGRESS (EDIT SAME MESSAGE) =====
-                # ================================
-                # FILE SUCCESSFULLY SENT TO USER
-                # ================================
                 
-                # ===== STEP 4: UPDATE PROGRESS (EDIT SAME MESSAGE) =====
-                user_done_files[user_id] += 1
-                
-                done = user_done_files[user_id]
-                total = user_total_files[user_id]
-                remaining = total - done
-                
-                if user_id not in progress_messages:
-                    progress_messages[user_id] = await message.reply_text(
-                        "📦 Processing : 01\n"
-                        f"📤 Sent files : {total}\n"
-                        f"⏳ Remaining : {remaining}\n"
-                        f"✅ Done      : {str(done).zfill(2)}"
-                    )
-                else:
-                    try:
-                        await progress_messages[user_id].edit_text(
-                            "📦 Processing : 01\n"
-                            f"📤 Sent files : {total}\n"
-                            f"⏳ Remaining : {remaining}\n"
-                            f"✅ Done      : {str(done).zfill(2)}"
-                        )
-                    except:
-                        pass
-                
-                # ===== FINAL CLEANUP =====
-                if remaining <= 0:
-                    progress_messages.pop(user_id, None)
-                    user_total_files.pop(user_id, None)
-                    user_done_files.pop(user_id, None)
-                
-                await msg.delete()
+            await msg.delete()
 
-                #
         except Exception as e:
             await msg.edit(f"❌ Eʀʀᴏʀ ᴅᴜʀɪɴɢ ʀᴇɴᴀᴍɪɴɢ: {str(e)}")
             raise
