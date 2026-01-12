@@ -681,7 +681,6 @@ async def auto_rename_files(client, message):
 
     async with user_semaphores[user_id]:
 
-    async with Semaphore:
         # Initialize variables at the start to avoid UnboundLocalError
         msg = None 
         download_path = None
