@@ -24,14 +24,14 @@ class Config(object):
  
     # other configs
     ADMIN_URL = "https://t.me/Goflix_AdminBot"
-    DUMP_CHANNEL = int(os.environ.get("DUMP_CHANNEL", ""))
+    DUMP_CHANNEL = int(os.environ.get("DUMP_CHANNEL", "-1003605145954"))
     DUMP = True
     BOT_UPTIME  = time.time()
     START_PIC   = os.environ.get("START_PIC", "https://ibb.co/0RQMzgyB")
     LEADERBOARD_PIC = os.environ.get("LEADERBOARD_PIC", "https://ibb.co/0RQMzgyB")
     OWNER_ID = int(os.environ.get("OWNER_ID", ""))
     SUPPORT_CHAT = int(os.environ.get("SUPPORT_CHAT", "-1002871570975"))
-    LOG_CHANNEL = int(os.environ.get("LOG_CHANNEL", ""))
+    LOG_CHANNEL = int(os.environ.get("LOG_CHANNEL", "-1003059886878"))
     FSUB_PIC = os.environ.get("FSUB_PIC", "")
     BOT_USERNAME = os.environ.get("BOT_USERNAME", "")
     LEADERBOARD_DELETE_TIMER = 30
