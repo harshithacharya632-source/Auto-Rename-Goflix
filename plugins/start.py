@@ -439,7 +439,6 @@ async def show_start_message(client, message: Message):
     await asyncio.sleep(0.4)
     await m.delete()
 
-    await message.reply_sticker("CAACAgUAAxkBAAEQNM9pYTXo-_obY-FafodU2YtOoS8LzAACKx8AAlCs8FbJyAkAAaS51s04BA")
     buttons = InlineKeyboardMarkup([
         [
             InlineKeyboardButton("• ᴍʏ ᴀʟʟ ᴄᴏᴍᴍᴀɴds •", callback_data='help')
