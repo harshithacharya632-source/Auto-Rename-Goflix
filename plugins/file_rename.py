@@ -1,8 +1,4 @@
-# ----------------------------------------
-# 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
-# 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
-# 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
-# ----------------------------------------
+
 import os
 import re
 import json
@@ -28,10 +24,10 @@ from config import Config
 from functools import wraps
 from os import makedirs
 from collections import defaultdict
+from pyrogram.errors import FloodWait
+
 # ----------------------------------------
-# 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
-# 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
-# 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
+
 # ----------------------------------------
 user_semaphores = defaultdict(lambda: asyncio.Semaphore(1)) # Fixed: Should be asyncio.Semaphore
 chat_data_cache = {}
@@ -42,9 +38,7 @@ OWNER_ID = Config.OWNER_ID
 FSUB_LINK_EXPIRY = 10
 thread_pool = ThreadPoolExecutor(max_workers=4)
 # ----------------------------------------
-# 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
-# 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
-# 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
+
 # ----------------------------------------
 # ========== Decorators ==========
 
@@ -65,9 +59,7 @@ def check_ban(func):
     return wrapper
 
 # ----------------------------------------
-# 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
-# 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
-# 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
+
 # ----------------------------------------
 async def check_user_premium(user_id):
     """Check if user has premium access - handles missing method gracefully"""
@@ -895,6 +887,7 @@ async def auto_rename_files(client, message):
                     logger.error(f"Failed to add metadata: {e}")
 
             await msg.edit("Goflix... Iᴀm Uᴘʟᴏᴀᴅɪɴɢ ʏᴏᴜʀ ғɪʟᴇ...!!")
+            await asyncio.sleep(5)
             await message.reply_chat_action(ChatAction.PLAYING)
             
             try:
@@ -1028,11 +1021,12 @@ async def auto_rename_files(client, message):
                     # If successful upload to dump, update the caption to User Details Log
                     if sent_to_dump and Config.DUMP and dump_caption:
                         try:
-                            await client.premium_client.edit_message_caption(
-                                chat_id=dump_chat_id,
-                                message_id=sent_to_dump.id,
-                                caption=dump_caption
-                            )
+                            # await client.premium_client.edit_message_caption(
+                            #     chat_id=dump_chat_id,
+                            #     message_id=sent_to_dump.id,
+                            #     caption=dump_caption
+                            # )
+                            pass
                         except Exception as e:
                             logger.error(f"Failed to edit dump caption: {e}")
 
@@ -1165,7 +1159,7 @@ async def end_sequence(client, message: Message):
 
             for index, file_info in enumerate(file_list, 1):
                 try:
-                    await asyncio.sleep(0.5)
+                    await asyncio.sleep(3)
 
                     original_message = file_info["message"]
 
