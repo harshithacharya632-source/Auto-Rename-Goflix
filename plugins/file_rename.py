@@ -366,16 +366,25 @@ logging.basicConfig(level=logging.INFO)
 active_sequences = {}
 message_ids = {}
 renaming_operations = {}
+
 ########################--------------
-if temp:
-    await temp.edit(...)
 
+async def not_joined(client, message):
+    temp = None
 
-temp = None
-try:
-    temp = await message.reply("<b><i>ᴡᴀɪᴛ ᴀ sᴇᴄ..</i></b>")
-except UserDeactivatedBan:
-    return
+    # 1️⃣ Create the message FIRST
+    try:
+        temp = await message.reply("<b><i>ᴡᴀɪᴛ ᴀ sᴇᴄ..</i></b>")
+    except UserDeactivatedBan:
+        return
+
+    # 2️⃣ Later, edit it ONLY if it exists
+    if temp:
+        try:
+            await temp.edit("<b>Updated text</b>")
+        except UserDeactivatedBan:
+            return
+
 ###-----------------------------#####
 
 # ----------------------------------------
