@@ -229,9 +229,11 @@ async def auto_rename_command(client, message):
         await message.reply_text(
             "**Please provide a new name after the command /autorename**\n\n"
             "Here's how to use it:\n"
-            "**Example format:** `/autorename {filename} S{season}E{episode} {quality} Goflix files`"
+            "**Example format series:** `/autorename {filename} S{season}E{episode} {quality} Goflix files`\n\n\n"
+            "**Example format movie:** `/autorename {filename} {quality} Goflix files`"
         )
         return
+
 
     format_template = command_parts[1].strip()
 
