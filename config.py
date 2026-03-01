@@ -24,8 +24,8 @@ class Config(object):
  
     # other configs
     ADMIN_URL = "https://t.me/Goflix_AdminBot"
-    DUMP_CHANNEL = int(os.environ.get("DUMP_CHANNEL", "-1003605145954"))
-    DUMP = True
+    # DUMP_CHANNEL = int(os.environ.get("DUMP_CHANNEL", "-1003605145954"))
+    DUMP = False
     BOT_UPTIME  = time.time()
     START_PIC   = os.environ.get("START_PIC", "https://ibb.co/0RQMzgyB")
     LEADERBOARD_PIC = os.environ.get("LEADERBOARD_PIC", "https://ibb.co/0RQMzgyB")
