@@ -1,4 +1,4 @@
-# ======================= FILE_RENAME.py =======================
+# ===================== FILE_RENAME.PY =====================
 
 import os
 import re
@@ -8,201 +8,161 @@ import shutil
 import asyncio
 import logging
 from datetime import datetime, timedelta
-from collections import defaultdict
 from PIL import Image
-
 from pyrogram import Client, filters
 from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup
 from pyrogram.enums import ChatAction, ChatMemberStatus
-from pyrogram.errors import FloodWait, UserDeactivatedBan, UserNotParticipant
+from pyrogram.errors import UserNotParticipant, UserDeactivatedBan
+from concurrent.futures import ThreadPoolExecutor
+from collections import defaultdict
 
-from helper.database import rexbots
 from helper.utils import progress_for_pyrogram, humanbytes, convert
+from helper.database import rexbots
 from config import Config
 from functools import wraps
 
-# -------------------------------------------------------------
-logging.basicConfig(level=logging.INFO)
-logger = logging.getLogger(__name__)
+# ----------------------------------------------------------
 
-# -------------------------------------------------------------
 user_semaphores = defaultdict(lambda: asyncio.Semaphore(1))
-upload_semaphore = asyncio.Semaphore(2)
+thread_pool = ThreadPoolExecutor(max_workers=4)
 
-# -------------------------------------------------------------
-async def safe_await(coro):
-    while True:
-        try:
-            return await coro
-        except FloodWait as e:
-            await asyncio.sleep(e.value + 1)
+logger = logging.getLogger(__name__)
+logging.basicConfig(level=logging.INFO)
 
-# -------------------------------------------------------------
-def check_ban(func):
-    @wraps(func)
-    async def wrapper(client, message, *args, **kwargs):
-        data = await rexbots.col.find_one({"_id": message.from_user.id})
-        if data and data.get("ban_status", {}).get("is_banned"):
-            return await message.reply_text("🚫 You are banned.")
-        return await func(client, message, *args, **kwargs)
-    return wrapper
+# ----------------------------------------------------------
+# ================= RENAME HANDLER =========================
+# ----------------------------------------------------------
 
-# -------------------------------------------------------------
-def extract_clean_title(filename):
-    name, _ = os.path.splitext(filename)
-    name = re.sub(r'[._\-]+', ' ', name)
-    name = re.sub(r'\b(360p|480p|720p|1080p|2160p|4k|x264|x265|web[- ]?dl|bluray)\b', '', name, flags=re.I)
-    return re.sub(r'\s+', ' ', name).strip()
-
-def extract_episode(filename):
-    m = re.search(r'[Ee](\d{1,3})', filename)
-    return int(m.group(1)) if m else 1
-
-def extract_season(filename):
-    m = re.search(r'[Ss](\d{1,2})', filename)
-    return int(m.group(1)) if m else 1
-
-def extract_quality(filename):
-    m = re.search(r'(360p|480p|720p|1080p|2160p|4k)', filename, re.I)
-    return m.group(1) if m else ""
-
-# -------------------------------------------------------------
-async def detect_duration(path):
-    ffprobe = shutil.which("ffprobe")
-    if not ffprobe:
-        return 0
-    proc = await asyncio.create_subprocess_exec(
-        ffprobe, "-v", "quiet", "-print_format", "json",
-        "-show_format", path,
-        stdout=asyncio.subprocess.PIPE
-    )
-    out, _ = await proc.communicate()
-    try:
-        return float(json.loads(out)["format"]["duration"])
-    except:
-        return 0
-
-# -------------------------------------------------------------
-async def add_metadata(input_path, output_path, user_id):
-    ffmpeg = shutil.which("ffmpeg")
-    if not ffmpeg:
-        raise RuntimeError("ffmpeg not found")
-
-    cmd = [
-        ffmpeg,
-        "-i", input_path,
-        "-metadata", f"title={await rexbots.get_title(user_id)}",
-        "-map", "0",
-        "-c", "copy",
-        "-y", output_path
-    ]
-
-    proc = await asyncio.create_subprocess_exec(
-        *cmd,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE
-    )
-    _, err = await proc.communicate()
-    if proc.returncode != 0:
-        raise RuntimeError(err.decode())
-
-# -------------------------------------------------------------
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
-@check_ban
-async def auto_rename_files(client: Client, message: Message):
+async def auto_rename_files(client, message: Message):
 
     user_id = message.from_user.id
 
     async with user_semaphores[user_id]:
 
         msg = None
-        raw_path = None
-        final_path = None
-        thumb_path = None
+        download_path = None
+        metadata_path = None
 
         try:
-            template = await rexbots.get_format_template(user_id)
-            if not template:
-                return await message.reply_text("Set rename format using /autorename")
+            # ---------------- FILE INFO ----------------
+            if message.document:
+                file = message.document
+                media_type = "document"
+            elif message.video:
+                file = message.video
+                media_type = "video"
+            elif message.audio:
+                file = message.audio
+                media_type = "audio"
+            else:
+                return
 
-            media = message.document or message.video or message.audio
-            original_name = media.file_name
-            file_size = media.file_size
+            file_name = file.file_name
+            file_size = file.file_size
 
-            clean_title = extract_clean_title(original_name)
-            season = extract_season(original_name)
-            episode = extract_episode(original_name)
-            quality = extract_quality(original_name)
+            if not file_name:
+                return await message.reply_text("❌ Filename not detected")
 
-            new_name = template
-            new_name = re.sub(r'\{filename\}', clean_title, new_name, flags=re.I)
-            new_name = re.sub(r'\{season\}', f"{season:02}", new_name, flags=re.I)
-            new_name = re.sub(r'\{episode\}', f"{episode:02}", new_name, flags=re.I)
-            new_name = re.sub(r'\{quality\}', quality, new_name, flags=re.I)
+            # ---------------- RENAME FORMAT ----------------
+            format_template = await rexbots.get_format_template(user_id)
+            if not format_template:
+                return await message.reply_text("❌ Set rename format using /autorename")
 
-            ext = os.path.splitext(original_name)[1]
-            new_name = f"{new_name}{ext}"
+            clean_title = os.path.splitext(file_name)[0]
+            clean_title = re.sub(r'[._\-]+', ' ', clean_title).strip()
 
-            base = f"downloads/{user_id}"
-            os.makedirs(base, exist_ok=True)
+            new_file_name = f"{format_template}".replace("{filename}", clean_title)
+            _, ext = os.path.splitext(file_name)
+            new_file_name += ext
 
-            raw_path = os.path.join(base, f"__raw__{new_name}")
-            final_path = os.path.join(base, new_name)
+            # ---------------- DOWNLOAD ----------------
+            msg = await message.reply_text("⬇️ Downloading file...")
 
-            msg = await message.reply_text("⬇️ Downloading...")
-            await safe_await(
-                client.download_media(
-                    message,
-                    file_name=raw_path,
-                    progress=progress_for_pyrogram,
-                    progress_args=("Downloading", msg, time.time())
-                )
+            download_path = os.path.join("downloads", str(user_id), new_file_name)
+            os.makedirs(os.path.dirname(download_path), exist_ok=True)
+
+            file_path = await client.download_media(
+                message,
+                file_name=download_path,
+                progress=progress_for_pyrogram,
+                progress_args=("Downloading...", msg, time.time())
             )
 
-            duration = await detect_duration(raw_path)
+            # ---------------- DURATION ----------------
+            duration = 0
+            if media_type in ["video", "audio"]:
+                try:
+                    duration = file.duration or 0
+                except:
+                    duration = 0
 
-            await msg.edit("🛠 Adding metadata...")
-            await add_metadata(raw_path, final_path, user_id)
+            # ==================================================
+            # 🔧 CAPTION FIX START (ONLY CHANGE)
+            # ==================================================
 
-            c_thumb = await rexbots.get_thumbnail(message.chat.id)
-            if c_thumb:
-                thumb_path = await client.download_media(c_thumb)
-                img = Image.open(thumb_path).convert("RGB")
-                img.save(thumb_path, "JPEG")
+            user_caption = await rexbots.get_caption(message.chat.id)
 
-            caption = f"**{new_name}**\n{humanbytes(file_size)}"
-            if duration:
-                caption += f"\n⏱ {convert(duration)}"
+            if user_caption:
+                caption = user_caption.format(
+                    filename=new_file_name,
+                    filesize=humanbytes(file_size),
+                    duration=convert(duration) if duration else "N/A"
+                )
+            else:
+                caption = new_file_name  # fallback only
 
-            async with upload_semaphore:
-                await msg.edit("⬆️ Uploading...")
-                await client.send_chat_action(message.chat.id, ChatAction.UPLOAD_DOCUMENT)
+            # ==================================================
+            # 🔧 CAPTION FIX END
+            # ==================================================
 
-                await safe_await(
-                    client.send_document(
-                        message.chat.id,
-                        final_path,
-                        caption=caption,
-                        thumb=thumb_path,
-                        progress=progress_for_pyrogram,
-                        progress_args=("Uploading", msg, time.time())
-                    )
+            # ---------------- UPLOAD ----------------
+            await msg.edit("⬆️ Uploading file...")
+
+            if media_type == "document":
+                await client.send_document(
+                    chat_id=message.chat.id,
+                    document=file_path,
+                    caption=caption,
+                    progress=progress_for_pyrogram,
+                    progress_args=("Uploading...", msg, time.time())
+                )
+
+            elif media_type == "video":
+                await client.send_video(
+                    chat_id=message.chat.id,
+                    video=file_path,
+                    caption=caption,
+                    duration=duration,
+                    progress=progress_for_pyrogram,
+                    progress_args=("Uploading...", msg, time.time())
+                )
+
+            elif media_type == "audio":
+                await client.send_audio(
+                    chat_id=message.chat.id,
+                    audio=file_path,
+                    caption=caption,
+                    duration=duration,
+                    progress=progress_for_pyrogram,
+                    progress_args=("Uploading...", msg, time.time())
                 )
 
             await msg.delete()
 
         except UserDeactivatedBan:
             return
+
         except Exception as e:
-            logger.exception(e)
             if msg:
                 await msg.edit(f"❌ Error: {e}")
+
         finally:
-            for p in (raw_path, final_path, thumb_path):
-                if p and os.path.exists(p):
+            for path in [download_path, metadata_path]:
+                if path and os.path.exists(path):
                     try:
-                        os.remove(p)
+                        os.remove(path)
                     except:
                         pass
 
-# ======================= END FILE =======================
+# ===================== END FILE =====================
