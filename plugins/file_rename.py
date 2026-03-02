@@ -3,11 +3,8 @@
 import os
 import re
 import time
-import json
-import shutil
 import asyncio
 import logging
-from datetime import datetime
 from collections import defaultdict
 from PIL import Image
 
@@ -17,7 +14,6 @@ from pyrogram.errors import UserDeactivatedBan
 
 from helper.utils import progress_for_pyrogram, humanbytes, convert
 from helper.database import rexbots
-from config import Config
 
 # -------------------------------------------------------------
 
@@ -27,7 +23,34 @@ logger = logging.getLogger(__name__)
 user_semaphores = defaultdict(lambda: asyncio.Semaphore(1))
 
 # -------------------------------------------------------------
-# -------------------- THUMBNAIL HELPER ------------------------
+# ---------------- QUALITY & LANGUAGE -------------------------
+# -------------------------------------------------------------
+
+def extract_quality(filename: str):
+    qualities = [
+        "2160p", "1440p", "1080p", "720p", "480p", "360p",
+        "4k", "2k", "HDRip", "WEB-DL", "WEBRip", "BluRay"
+    ]
+    for q in qualities:
+        if re.search(rf"\b{q}\b", filename, re.IGNORECASE):
+            return q.upper()
+    return "N/A"
+
+
+def extract_language(filename: str):
+    languages = [
+        "Hindi", "English", "Tamil", "Telugu", "Kannada",
+        "Malayalam", "Punjabi", "Bengali", "Marathi",
+        "Dual", "Multi"
+    ]
+    found = []
+    for lang in languages:
+        if re.search(rf"\b{lang}\b", filename, re.IGNORECASE):
+            found.append(lang)
+    return " / ".join(found) if found else "N/A"
+
+# -------------------------------------------------------------
+# ---------------- THUMBNAIL HELPER ----------------------------
 # -------------------------------------------------------------
 
 async def get_valid_thumbnail(client, message, media_type):
@@ -38,13 +61,13 @@ async def get_valid_thumbnail(client, message, media_type):
         if c_thumb:
             thumb_path = await client.download_media(c_thumb)
 
-        # fallback to video thumb
+        # fallback to video thumbnail
         elif media_type == "video" and message.video and message.video.thumbs:
             thumb_path = await client.download_media(
                 message.video.thumbs[0].file_id
             )
 
-        # convert to jpeg
+        # convert to JPEG (Telegram requirement)
         if thumb_path:
             img = Image.open(thumb_path).convert("RGB")
             img.save(thumb_path, "JPEG", quality=85)
@@ -56,7 +79,7 @@ async def get_valid_thumbnail(client, message, media_type):
     return None
 
 # -------------------------------------------------------------
-# -------------------- RENAME HANDLER --------------------------
+# ---------------- MAIN RENAME HANDLER -------------------------
 # -------------------------------------------------------------
 
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
@@ -88,7 +111,7 @@ async def auto_rename_files(client: Client, message: Message):
             if not file_name:
                 return await message.reply_text("❌ Filename not found")
 
-            # ---------------- FORMAT ----------------
+            # ---------------- RENAME FORMAT ----------------
             format_template = await rexbots.get_format_template(user_id)
             if not format_template:
                 return await message.reply_text(
@@ -98,7 +121,14 @@ async def auto_rename_files(client: Client, message: Message):
             name, ext = os.path.splitext(file_name)
             clean_title = re.sub(r"[._\-]+", " ", name).strip()
 
-            new_file_name = format_template.replace("{filename}", clean_title) + ext
+            quality = extract_quality(file_name)
+            language = extract_language(file_name)
+
+            new_file_name = format_template
+            new_file_name = new_file_name.replace("{filename}", clean_title)
+            new_file_name = new_file_name.replace("{quality}", quality)
+            new_file_name = new_file_name.replace("{language}", language)
+            new_file_name += ext
 
             # ---------------- DOWNLOAD ----------------
             msg = await message.reply_text("⬇️ Downloading…")
@@ -118,12 +148,9 @@ async def auto_rename_files(client: Client, message: Message):
             # ---------------- DURATION ----------------
             duration = 0
             if media_type in ["video", "audio"]:
-                try:
-                    duration = media.duration or 0
-                except:
-                    duration = 0
+                duration = media.duration or 0
 
-            # ---------------- CAPTION (FIXED) ----------------
+            # ---------------- CAPTION (USER ONLY) ----------------
             user_caption = await rexbots.get_caption(message.chat.id)
 
             if user_caption:
