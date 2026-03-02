@@ -5,6 +5,7 @@ import re
 import time
 import asyncio
 import logging
+import shutil
 from collections import defaultdict
 from PIL import Image
 
@@ -37,20 +38,20 @@ LANGUAGE_PATTERNS = [
     "Dual", "Multi"
 ]
 
-def extract_quality(name):
+def extract_quality(name: str):
     for q in QUALITY_PATTERNS:
         if re.search(rf"\b{q}\b", name, re.IGNORECASE):
             return q.upper()
     return ""
 
-def extract_language(name):
+def extract_language(name: str):
     found = []
     for lang in LANGUAGE_PATTERNS:
         if re.search(rf"\b{lang}\b", name, re.IGNORECASE):
             found.append(lang)
     return " / ".join(found)
 
-def extract_season_episode(name):
+def extract_season_episode(name: str):
     patterns = [
         r"S(\d{1,2})E(\d{1,3})",
         r"Season\s*(\d{1,2}).*Episode\s*(\d{1,3})",
@@ -60,13 +61,14 @@ def extract_season_episode(name):
     for p in patterns:
         m = re.search(p, name, re.IGNORECASE)
         if m:
-            season = m.group(1) if len(m.groups()) > 1 else "01"
-            episode = m.group(2) if len(m.groups()) > 1 else m.group(1)
-            return season.zfill(2), episode.zfill(2)
+            if len(m.groups()) == 2:
+                return m.group(1).zfill(2), m.group(2).zfill(2)
+            else:
+                return "01", m.group(1).zfill(2)
 
     return None, None
 
-def clean_title(name):
+def clean_title(name: str):
     base, _ = os.path.splitext(name)
 
     base = re.sub(
@@ -83,10 +85,54 @@ def clean_title(name):
     return re.sub(r"\s+", " ", base).strip()
 
 # -------------------------------------------------------------
+# ---------------- DURATION (SAFE) ----------------------------
+# -------------------------------------------------------------
+
+async def get_duration_safe(message: Message, file_path: str):
+    # Telegram duration (fast)
+    if message.video and message.video.duration:
+        return convert(int(message.video.duration))
+
+    if message.audio and message.audio.duration:
+        return convert(int(message.audio.duration))
+
+    # ffprobe fallback (documents)
+    try:
+        ffprobe = shutil.which("ffprobe")
+        if not ffprobe or not os.path.exists(file_path):
+            return "N/A"
+
+        cmd = [
+            ffprobe,
+            "-v", "error",
+            "-show_entries", "format=duration",
+            "-of", "default=noprint_wrappers=1:nokey=1",
+            file_path
+        ]
+
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE
+        )
+
+        stdout, _ = await proc.communicate()
+        raw = stdout.decode().strip()
+
+        if not raw:
+            return "N/A"
+
+        seconds = int(float(raw))
+        return convert(seconds) if seconds > 0 else "N/A"
+
+    except Exception:
+        return "N/A"
+
+# -------------------------------------------------------------
 # ---------------- THUMBNAIL ----------------------------
 # -------------------------------------------------------------
 
-async def get_valid_thumbnail(client, message, media_type):
+async def get_valid_thumbnail(client: Client, message: Message, media_type: str):
     try:
         thumb = await rexbots.get_thumbnail(message.chat.id)
         if thumb:
@@ -99,7 +145,7 @@ async def get_valid_thumbnail(client, message, media_type):
         img = Image.open(path).convert("RGB")
         img.save(path, "JPEG", quality=85)
         return path
-    except:
+    except Exception:
         return None
 
 # -------------------------------------------------------------
@@ -120,7 +166,6 @@ async def auto_rename(client: Client, message: Message):
 
             original = media.file_name
             size = media.file_size
-            duration = media.duration if hasattr(media, "duration") and media.duration else 0
 
             quality = extract_quality(original)
             language = extract_language(original)
@@ -129,18 +174,24 @@ async def auto_rename(client: Client, message: Message):
 
             _, ext = os.path.splitext(original)
 
-            # AUTO FORMAT
+            # ---------------- AUTO FORMAT ----------------
             if season and episode:
-                new_name = f"{title} S{season}E{episode} {quality} {language}".strip()
+                new_name = f"{title} S{season}E{episode}"
             else:
-                new_name = f"{title} {quality} {language}".strip()
+                new_name = title
 
-            new_name = re.sub(r"\s+", " ", new_name) + ext
+            if quality:
+                new_name += f" {quality}"
+            if language:
+                new_name += f" {language}"
+
+            new_name = re.sub(r"\s+", " ", new_name).strip() + ext
+            # ------------------------------------------------
 
             msg = await message.reply_text("⬇️ Downloading…")
 
             os.makedirs("downloads", exist_ok=True)
-            download_path = f"downloads/{new_name}"
+            download_path = os.path.join("downloads", new_name)
 
             path = await client.download_media(
                 message,
@@ -149,18 +200,23 @@ async def auto_rename(client: Client, message: Message):
                 progress_args=("Downloading", msg, time.time())
             )
 
+            duration_text = await get_duration_safe(message, path)
+
             caption_tpl = await rexbots.get_caption(message.chat.id)
-            caption = caption_tpl.format(
-                filename=new_name,
-                filesize=humanbytes(size),
-                duration=convert(duration) if duration else ""
-            ) if caption_tpl else new_name
+            caption = (
+                caption_tpl.format(
+                    filename=new_name,
+                    filesize=humanbytes(size),
+                    duration=duration_text
+                )
+                if caption_tpl else new_name
+            )
 
             thumb = await get_valid_thumbnail(client, message, media_type)
 
             await msg.edit("⬆️ Uploading…")
 
-            send = dict(
+            send_args = dict(
                 chat_id=message.chat.id,
                 caption=caption,
                 thumb=thumb,
@@ -169,11 +225,11 @@ async def auto_rename(client: Client, message: Message):
             )
 
             if media_type == "document":
-                await client.send_document(document=path, **send)
+                await client.send_document(document=path, **send_args)
             elif media_type == "video":
-                await client.send_video(video=path, duration=duration, **send)
+                await client.send_video(video=path, **send_args)
             else:
-                await client.send_audio(audio=path, duration=duration, **send)
+                await client.send_audio(audio=path, **send_args)
 
             await msg.delete()
 
@@ -186,4 +242,4 @@ async def auto_rename(client: Client, message: Message):
             if download_path and os.path.exists(download_path):
                 os.remove(download_path)
 
-# ======================= END =======================S
+# ======================= END =======================
