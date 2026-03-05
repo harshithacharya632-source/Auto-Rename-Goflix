@@ -217,6 +217,33 @@ logger = logging.getLogger(__name__)
 # 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
 # 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
 # ----------------------------------------
+#start clear here
+@Client.on_message(filters.private & filters.command("clearall"))
+@check_ban
+@check_fsub
+async def clear_all_command(client, message):
+
+    user_id = message.from_user.id
+
+    # remove rename template
+    await rexbots.col.update_one(
+        {"_id": user_id},
+        {"$unset": {"format_template": ""}}
+    )
+
+    # remove prefix and suffix if stored
+    await rexbots.col.update_one(
+        {"_id": user_id},
+        {"$unset": {"prefix": "", "suffix": ""}}
+    )
+
+    await message.reply_text(
+        "🧹 **All rename settings cleared.**\n\n"
+        "Auto rename has been completely disabled.\n"
+        "Send `/autorename` again to start."
+    )
+
+
 @Client.on_message(filters.private & filters.command("autorename"))
 @check_ban
 @check_fsub
