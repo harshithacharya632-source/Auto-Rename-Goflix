@@ -21,21 +21,20 @@ logger = logging.getLogger(__name__)
 
 user_semaphores = defaultdict(lambda: asyncio.Semaphore(1))
 
+# user settings
 user_prefix = {}
 user_suffix = {}
-rename_enabled = {}
+rename_active = {}
 
 # -------------------------------------------------------------
 # ---------------- DETECTION ----------------------------------
 # -------------------------------------------------------------
 
-QUALITY_PATTERNS = [
-    "2160p","1440p","1080p","720p","480p","360p"
-]
+QUALITY_PATTERNS = ["2160p","1440p","1080p","720p","480p","360p"]
 
 LANGUAGE_PATTERNS = [
-    "Hindi","English","Tamil","Telugu","Kannada",
-    "Malayalam","Punjabi","Bengali","Marathi","Dual","Multi"
+"Hindi","English","Tamil","Telugu","Kannada",
+"Malayalam","Punjabi","Bengali","Marathi","Dual","Multi"
 ]
 
 def remove_tags(name):
@@ -57,50 +56,46 @@ def extract_quality(name):
 
 def extract_language(name):
 
-    langs = []
+    langs=[]
 
-    for lang in LANGUAGE_PATTERNS:
-        if re.search(lang, name, re.IGNORECASE):
-            langs.append(lang)
+    for l in LANGUAGE_PATTERNS:
+        if re.search(l,name,re.IGNORECASE):
+            langs.append(l)
 
     return " / ".join(langs)
 
 
 def extract_year(name):
 
-    m = re.search(r"(19|20)\d{2}", name)
+    m=re.search(r"(19|20)\d{2}",name)
 
-    if m:
-        return m.group(0)
-
-    return ""
+    return m.group(0) if m else ""
 
 
 def extract_season_episode(name):
 
-    m = re.search(r"S(\d{1,2})E(\d{1,3})", name, re.IGNORECASE)
+    m=re.search(r"S(\d{1,2})E(\d{1,3})",name,re.I)
 
     if m:
-        return m.group(1).zfill(2), m.group(2).zfill(2)
+        return m.group(1).zfill(2),m.group(2).zfill(2)
 
-    return None, None
+    return None,None
 
 
 def clean_title(name):
 
-    base,_ = os.path.splitext(name)
+    base,_=os.path.splitext(name)
 
-    base = remove_tags(base)
+    base=remove_tags(base)
 
-    base = re.sub(r"S\d+E\d+", "", base, flags=re.I)
-    base = re.sub(r"(19|20)\d{2}", "", base)
-    base = re.sub(r"\d{3,4}p", "", base)
+    base=re.sub(r"S\d+E\d+","",base,flags=re.I)
+    base=re.sub(r"(19|20)\d{2}","",base)
+    base=re.sub(r"\d{3,4}p","",base)
 
-    base = base.replace(".", " ")
-    base = base.replace("_", " ")
+    base=base.replace("."," ")
+    base=base.replace("_"," ")
 
     return re.sub(r"\s+"," ",base).strip()
-
 
 # -------------------------------------------------------------
 # ---------------- COMMANDS -----------------------------------
@@ -109,45 +104,46 @@ def clean_title(name):
 @Client.on_message(filters.command("setprefix") & filters.private)
 async def set_prefix(client,message):
 
-    try:
+    if len(message.command)<2:
+        return await message.reply_text("Usage:\n/setprefix Goflix")
 
-        prefix = message.text.split(None,1)[1]
+    prefix=" ".join(message.command[1:])
 
-        user_prefix[message.from_user.id] = prefix
-        rename_enabled[message.from_user.id] = True
+    user_prefix[message.from_user.id]=prefix
+    rename_active[message.from_user.id]=True
 
-        await message.reply_text(f"✅ Prefix set:\n{prefix}")
-
-    except:
-        await message.reply_text("Usage:\n/setprefix Goflix")
+    await message.reply_text(f"✅ Prefix enabled:\n{prefix}\n\nNow send files.")
 
 
 @Client.on_message(filters.command("setsuffix") & filters.private)
 async def set_suffix(client,message):
 
-    try:
+    if len(message.command)<2:
+        return await message.reply_text("Usage:\n/setsuffix Goflix")
 
-        suffix = message.text.split(None,1)[1]
+    suffix=" ".join(message.command[1:])
 
-        user_suffix[message.from_user.id] = suffix
-        rename_enabled[message.from_user.id] = True
+    user_suffix[message.from_user.id]=suffix
+    rename_active[message.from_user.id]=True
 
-        await message.reply_text(f"✅ Suffix set:\n{suffix}")
-
-    except:
-        await message.reply_text("Usage:\n/setsuffix Goflix")
+    await message.reply_text(f"✅ Suffix enabled:\n{suffix}\n\nNow send files.")
 
 
 @Client.on_message(filters.command("clearall") & filters.private)
 async def clear_all(client,message):
 
-    uid = message.from_user.id
+    uid=message.from_user.id
 
-    rename_enabled.pop(uid,None)
-    user_prefix.pop(uid,None)
-    user_suffix.pop(uid,None)
+    if uid in user_prefix:
+        del user_prefix[uid]
 
-    await message.reply_text("❌ Rename cleared. Bot stopped renaming files.")
+    if uid in user_suffix:
+        del user_suffix[uid]
+
+    if uid in rename_active:
+        del rename_active[uid]
+
+    await message.reply_text("🧹 All rename settings cleared.\nAuto rename stopped.")
 
 
 # -------------------------------------------------------------
@@ -158,7 +154,7 @@ async def get_thumb(client,message):
 
     try:
 
-        thumb = await rexbots.get_thumbnail(message.chat.id)
+        thumb=await rexbots.get_thumbnail(message.chat.id)
 
         if thumb:
             return await client.download_media(thumb)
@@ -171,7 +167,6 @@ async def get_thumb(client,message):
 
     return None
 
-
 # -------------------------------------------------------------
 # ---------------- MAIN RENAME --------------------------------
 # -------------------------------------------------------------
@@ -179,93 +174,115 @@ async def get_thumb(client,message):
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
 async def rename_files(client,message):
 
-    uid = message.from_user.id
+    uid=message.from_user.id
 
-    if uid not in rename_enabled:
+    if uid not in rename_active:
         return
 
     async with user_semaphores[uid]:
 
-        msg = await message.reply_text("⬇️ Downloading...")
+        msg=await message.reply_text("⬇️ Downloading...")
 
-        media = message.document or message.video or message.audio
+        media=message.document or message.video or message.audio
 
-        original = remove_tags(media.file_name)
+        original=remove_tags(media.file_name)
 
-        quality = extract_quality(original)
-        language = extract_language(original)
-        year = extract_year(original)
+        quality=extract_quality(original)
+        language=extract_language(original)
+        year=extract_year(original)
 
-        season,episode = extract_season_episode(original)
+        season,episode=extract_season_episode(original)
 
-        title = clean_title(original)
+        title=clean_title(original)
 
-        _,ext = os.path.splitext(original)
+        _,ext=os.path.splitext(original)
 
         # -------- AUTO DETECT --------
 
         if season and episode:
-
-            new_name = f"{title} S{season}E{episode}"
+            new_name=f"{title} S{season}E{episode}"
 
         else:
-
-            if year:
-                new_name = f"{title} ({year})"
-            else:
-                new_name = title
+            new_name=f"{title} ({year})" if year else title
 
         if quality:
-            new_name += f" {quality}"
+            new_name+=f" {quality}"
 
         if language:
-            new_name += f" {language}"
+            new_name+=f" {language}"
 
         # -------- PREFIX --------
 
         if uid in user_prefix:
-            new_name = f"{user_prefix[uid]} {new_name}"
+            new_name=f"{user_prefix[uid]} {new_name}"
 
         # -------- SUFFIX --------
 
         if uid in user_suffix:
-            new_name = f"{new_name} {user_suffix[uid]}"
+            new_name=f"{new_name} {user_suffix[uid]}"
 
-        new_name = re.sub(r"\s+"," ",new_name).strip() + ext
+        new_name=re.sub(r"\s+"," ",new_name).strip()+ext
 
         os.makedirs("downloads",exist_ok=True)
 
-        path = os.path.join("downloads",new_name)
+        path=os.path.join("downloads",new_name)
 
-        path = await client.download_media(
+        path=await client.download_media(
             message,
             file_name=path,
             progress=progress_for_pyrogram,
             progress_args=("Downloading",msg,time.time())
         )
 
-        duration = convert(int(message.video.duration)) if message.video else "N/A"
+        duration="N/A"
 
-        caption_tpl = await rexbots.get_caption(message.chat.id)
+        if message.video and message.video.duration:
+            duration=convert(int(message.video.duration))
 
-        caption = caption_tpl.format(
+        caption_tpl=await rexbots.get_caption(message.chat.id)
+
+        caption=caption_tpl.format(
             filename=new_name,
             filesize=humanbytes(media.file_size),
             duration=duration
         ) if caption_tpl else new_name
 
-        thumb = await get_thumb(client,message)
+        thumb=await get_thumb(client,message)
 
         await msg.edit("⬆️ Uploading...")
 
-        await client.send_document(
-            chat_id=message.chat.id,
-            document=path,
-            caption=caption,
-            thumb=thumb,
-            progress=progress_for_pyrogram,
-            progress_args=("Uploading",msg,time.time())
-        )
+        if message.video:
+
+            await client.send_video(
+                chat_id=message.chat.id,
+                video=path,
+                caption=caption,
+                thumb=thumb,
+                progress=progress_for_pyrogram,
+                progress_args=("Uploading",msg,time.time())
+            )
+
+        elif message.audio:
+
+            await client.send_audio(
+                chat_id=message.chat.id,
+                audio=path,
+                caption=caption,
+                thumb=thumb,
+                progress=progress_for_pyrogram,
+                progress_args=("Uploading",msg,time.time())
+            )
+
+        else:
+
+            await client.send_document(
+                chat_id=message.chat.id,
+                document=path,
+                caption=caption,
+                thumb=thumb,
+                progress=progress_for_pyrogram,
+                progress_args=("Uploading",msg,time.time())
+            )
 
         await msg.delete()
 
