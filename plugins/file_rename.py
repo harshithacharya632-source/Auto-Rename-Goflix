@@ -197,11 +197,8 @@ async def rename_files(client,message):
 
         _,ext=os.path.splitext(original)
 
-        # -------- AUTO DETECT --------
-
         if season and episode:
             new_name=f"{title} S{season}E{episode}"
-
         else:
             new_name=f"{title} ({year})" if year else title
 
@@ -211,12 +208,8 @@ async def rename_files(client,message):
         if language:
             new_name+=f" {language}"
 
-        # -------- PREFIX --------
-
         if uid in user_prefix:
             new_name=f"{user_prefix[uid]} {new_name}"
-
-        # -------- SUFFIX --------
 
         if uid in user_suffix:
             new_name=f"{new_name} {user_suffix[uid]}"
@@ -251,7 +244,21 @@ async def rename_files(client,message):
 
         await msg.edit("⬆️ Uploading...")
 
-        if message.video:
+        # -------- FIX: READ USER MEDIA PREFERENCE --------
+        media_pref = await rexbots.get_media_preference(uid)
+
+        if media_pref == "document":
+
+            await client.send_document(
+                chat_id=message.chat.id,
+                document=path,
+                caption=caption,
+                thumb=thumb,
+                progress=progress_for_pyrogram,
+                progress_args=("Uploading",msg,time.time())
+            )
+
+        elif media_pref == "video":
 
             await client.send_video(
                 chat_id=message.chat.id,
@@ -262,27 +269,40 @@ async def rename_files(client,message):
                 progress_args=("Uploading",msg,time.time())
             )
 
-        elif message.audio:
-
-            await client.send_audio(
-                chat_id=message.chat.id,
-                audio=path,
-                caption=caption,
-                thumb=thumb,
-                progress=progress_for_pyrogram,
-                progress_args=("Uploading",msg,time.time())
-            )
-
         else:
 
-            await client.send_document(
-                chat_id=message.chat.id,
-                document=path,
-                caption=caption,
-                thumb=thumb,
-                progress=progress_for_pyrogram,
-                progress_args=("Uploading",msg,time.time())
-            )
+            if message.video:
+
+                await client.send_video(
+                    chat_id=message.chat.id,
+                    video=path,
+                    caption=caption,
+                    thumb=thumb,
+                    progress=progress_for_pyrogram,
+                    progress_args=("Uploading",msg,time.time())
+                )
+
+            elif message.audio:
+
+                await client.send_audio(
+                    chat_id=message.chat.id,
+                    audio=path,
+                    caption=caption,
+                    thumb=thumb,
+                    progress=progress_for_pyrogram,
+                    progress_args=("Uploading",msg,time.time())
+                )
+
+            else:
+
+                await client.send_document(
+                    chat_id=message.chat.id,
+                    document=path,
+                    caption=caption,
+                    thumb=thumb,
+                    progress=progress_for_pyrogram,
+                    progress_args=("Uploading",msg,time.time())
+                )
 
         await msg.delete()
 
