@@ -129,10 +129,11 @@ async def set_suffix(client,message):
     await message.reply_text(f"✅ Suffix enabled:\n{suffix}\n\nNow send files.")
 
 
+# ---------------- CLEARALL FIX ----------------
 @Client.on_message(filters.command("clearall") & filters.private)
 async def clear_all(client,message):
 
-    uid=message.from_user.id
+    uid = message.from_user.id
 
     if uid in user_prefix:
         del user_prefix[uid]
@@ -140,10 +141,13 @@ async def clear_all(client,message):
     if uid in user_suffix:
         del user_suffix[uid]
 
-    if uid in rename_active:
-        del rename_active[uid]
+    # IMPORTANT: disable rename
+    rename_active[uid] = False
 
-    await message.reply_text("🧹 All rename settings cleared.\nAuto rename stopped.")
+    await message.reply_text(
+        "🧹 All rename settings cleared.\n"
+        "Auto rename stopped."
+    )
 
 
 # -------------------------------------------------------------
@@ -167,6 +171,7 @@ async def get_thumb(client,message):
 
     return None
 
+
 # -------------------------------------------------------------
 # ---------------- MAIN RENAME --------------------------------
 # -------------------------------------------------------------
@@ -174,9 +179,10 @@ async def get_thumb(client,message):
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
 async def rename_files(client,message):
 
-    uid=message.from_user.id
+    uid = message.from_user.id
 
-    if uid not in rename_active:
+    # IMPORTANT FIX
+    if not rename_active.get(uid):
         return
 
     async with user_semaphores[uid]:
@@ -244,7 +250,6 @@ async def rename_files(client,message):
 
         await msg.edit("⬆️ Uploading...")
 
-        # -------- FIX: READ USER MEDIA PREFERENCE --------
         media_pref = await rexbots.get_media_preference(uid)
 
         if media_pref == "document":
