@@ -16,8 +16,6 @@ from pyrogram.errors import UserDeactivatedBan
 from helper.utils import progress_for_pyrogram, humanbytes, convert
 from helper.database import rexbots
 
-# -------------------------------------------------------------
-
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
@@ -25,98 +23,30 @@ user_semaphores = defaultdict(lambda: asyncio.Semaphore(1))
 user_modes = {}
 
 # -------------------------------------------------------------
-# ---------------- DETECTION HELPERS --------------------------
-# -------------------------------------------------------------
-
-QUALITY_PATTERNS = [
-    "2160p", "1440p", "1080p", "720p", "480p", "360p",
-    "4k", "2k", "HDRip", "WEB-DL", "WEBRip", "BluRay"
-]
-
-LANGUAGE_PATTERNS = [
-    "Hindi", "English", "Tamil", "Telugu", "Kannada",
-    "Malayalam", "Punjabi", "Bengali", "Marathi",
-    "Dual", "Multi"
-]
-
-def extract_quality(name: str):
-    for q in QUALITY_PATTERNS:
-        if re.search(rf"\b{q}\b", name, re.IGNORECASE):
-            return q.upper()
-    return ""
-
-def extract_language(name: str):
-    found = []
-    for lang in LANGUAGE_PATTERNS:
-        if re.search(rf"\b{lang}\b", name, re.IGNORECASE):
-            found.append(lang)
-    return " / ".join(found)
-
-def extract_year(name: str):
-    match = re.search(r"(19|20)\d{2}", name)
-    return match.group(0) if match else ""
-
-def extract_season_episode(name: str):
-
-    patterns = [
-        r"S(\d{1,2})E(\d{1,3})",
-        r"Season\s*(\d{1,2}).*Episode\s*(\d{1,3})",
-        r"\bE(\d{1,3})\b"
-    ]
-
-    for p in patterns:
-        m = re.search(p, name, re.IGNORECASE)
-        if m:
-            if len(m.groups()) == 2:
-                return m.group(1).zfill(2), m.group(2).zfill(2)
-            else:
-                return "01", m.group(1).zfill(2)
-
-    return None, None
-
-def clean_title(name: str):
-
-    base, _ = os.path.splitext(name)
-
-    base = re.sub(
-        r"(S\d+E\d+|Season\s*\d+|Episode\s*\d+|\bE\d+\b)",
-        "",
-        base,
-        flags=re.IGNORECASE
-    )
-
-    for w in QUALITY_PATTERNS + LANGUAGE_PATTERNS:
-        base = re.sub(rf"\b{w}\b", "", base, flags=re.IGNORECASE)
-
-    base = re.sub(r"[._\-]+", " ", base)
-
-    return re.sub(r"\s+", " ", base).strip()
-
-# -------------------------------------------------------------
-# ---------------- MODE COMMAND -------------------------------
+# ---------------- COMMANDS -----------------------------------
 # -------------------------------------------------------------
 
 @Client.on_message(filters.command("autorename") & filters.private)
-async def autorename_menu(client, message):
+async def autorename(client, message):
 
     buttons = InlineKeyboardMarkup([
         [
-            InlineKeyboardButton("📺 Series", callback_data="mode_series"),
-            InlineKeyboardButton("🎬 Movies", callback_data="mode_movie")
+            InlineKeyboardButton("📺 Series", callback_data="rename_series"),
+            InlineKeyboardButton("🎬 Movies", callback_data="rename_movie")
         ],
         [
-            InlineKeyboardButton("🤖 Auto Detect", callback_data="mode_auto")
+            InlineKeyboardButton("🤖 Auto Detect", callback_data="rename_auto")
         ]
     ])
 
     await message.reply_text(
-        "Choose rename mode:",
+        "Choose Rename Mode",
         reply_markup=buttons
     )
 
 
-@Client.on_callback_query(filters.regex("mode_"))
-async def set_mode(client, query):
+@Client.on_callback_query(filters.regex("rename_"))
+async def rename_mode(client, query):
 
     user_id = query.from_user.id
     mode = query.data.split("_")[1]
@@ -124,206 +54,199 @@ async def set_mode(client, query):
     user_modes[user_id] = mode
 
     await query.message.edit_text(
-        f"✅ Rename mode set to **{mode.upper()}**\n\nNow send files."
+        f"✅ Rename mode enabled: **{mode.upper()}**"
     )
 
+
+@Client.on_message(filters.command("close") & filters.private)
+async def close_rename(client, message):
+
+    user_id = message.from_user.id
+
+    if user_id in user_modes:
+        del user_modes[user_id]
+
+    await message.reply_text("❌ Auto rename disabled.")
+
+
+@Client.on_message(filters.command("status") & filters.private)
+async def status(client, message):
+
+    mode = user_modes.get(message.from_user.id)
+
+    if not mode:
+        await message.reply_text("⚠️ Auto rename is OFF")
+    else:
+        await message.reply_text(f"✅ Current Mode: **{mode.upper()}**")
+
+
 # -------------------------------------------------------------
-# ---------------- DURATION (SAFE) ----------------------------
+# ---------------- DETECTION ----------------------------------
 # -------------------------------------------------------------
 
-async def get_duration_safe(message: Message, file_path: str):
+QUALITY_PATTERNS = [
+    "2160p", "1440p", "1080p", "720p", "480p"
+]
 
-    if message.video and message.video.duration:
-        return convert(int(message.video.duration))
+def extract_quality(name):
 
-    if message.audio and message.audio.duration:
-        return convert(int(message.audio.duration))
+    for q in QUALITY_PATTERNS:
+        if re.search(q, name, re.IGNORECASE):
+            return q
 
-    try:
-        ffprobe = shutil.which("ffprobe")
-        if not ffprobe or not os.path.exists(file_path):
-            return "N/A"
+    return ""
 
-        cmd = [
-            ffprobe,
-            "-v", "error",
-            "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1",
-            file_path
-        ]
 
-        proc = await asyncio.create_subprocess_exec(
-            *cmd,
-            stdout=asyncio.subprocess.PIPE,
-            stderr=asyncio.subprocess.PIPE
-        )
+def extract_year(name):
 
-        stdout, _ = await proc.communicate()
-        raw = stdout.decode().strip()
+    m = re.search(r"(19|20)\d{2}", name)
+    return m.group(0) if m else ""
 
-        if not raw:
-            return "N/A"
 
-        seconds = int(float(raw))
-        return convert(seconds)
+def extract_season_episode(name):
 
-    except Exception:
-        return "N/A"
+    m = re.search(r"S(\d+)E(\d+)", name, re.IGNORECASE)
+
+    if m:
+        return m.group(1).zfill(2), m.group(2).zfill(2)
+
+    return None, None
+
+
+def clean_title(name):
+
+    base, _ = os.path.splitext(name)
+
+    base = re.sub(r"S\d+E\d+", "", base, flags=re.I)
+    base = re.sub(r"(19|20)\d{2}", "", base)
+    base = re.sub(r"\d{3,4}p", "", base)
+
+    base = base.replace(".", " ")
+    base = base.replace("_", " ")
+
+    return base.strip()
+
 
 # -------------------------------------------------------------
 # ---------------- THUMBNAIL ----------------------------------
 # -------------------------------------------------------------
 
-async def get_valid_thumbnail(client: Client, message: Message, media_type: str):
+async def get_thumb(client, message):
 
     try:
-
         thumb = await rexbots.get_thumbnail(message.chat.id)
 
         if thumb:
-            path = await client.download_media(thumb)
+            return await client.download_media(thumb)
 
-        elif media_type == "video" and message.video and message.video.thumbs:
-            path = await client.download_media(message.video.thumbs[0].file_id)
+        if message.video and message.video.thumbs:
+            return await client.download_media(message.video.thumbs[0].file_id)
 
-        else:
-            return None
+    except:
+        pass
 
-        img = Image.open(path).convert("RGB")
-        img.save(path, "JPEG", quality=85)
+    return None
 
-        return path
-
-    except Exception:
-        return None
 
 # -------------------------------------------------------------
-# ---------------- MAIN HANDLER -------------------------------
+# ---------------- MAIN RENAME --------------------------------
 # -------------------------------------------------------------
 
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
-async def auto_rename(client: Client, message: Message):
+async def rename_files(client, message):
 
     user_id = message.from_user.id
-    mode = user_modes.get(user_id, "auto")
+
+    if user_id not in user_modes:
+        return
 
     async with user_semaphores[user_id]:
 
-        msg = None
-        download_path = None
+        msg = await message.reply_text("⬇️ Downloading...")
 
-        try:
+        media = message.document or message.video or message.audio
+        original = media.file_name
 
-            media = message.document or message.video or message.audio
-            media_type = "document" if message.document else "video" if message.video else "audio"
+        quality = extract_quality(original)
+        year = extract_year(original)
+        season, episode = extract_season_episode(original)
 
-            original = media.file_name
-            size = media.file_size
+        title = clean_title(original)
 
-            quality = extract_quality(original)
-            language = extract_language(original)
-            season, episode = extract_season_episode(original)
-            year = extract_year(original)
-            title = clean_title(original)
+        _, ext = os.path.splitext(original)
 
-            _, ext = os.path.splitext(original)
+        mode = user_modes[user_id]
 
-            # ---------------------------------------------------------
-            # ---------------- RENAME LOGIC ---------------------------
-            # ---------------------------------------------------------
+        # ---------- SERIES ----------
+        if mode == "series":
 
-            if mode == "series":
+            if season and episode:
+                new_name = f"{title} S{season}E{episode}"
 
-                if season and episode:
-                    new_name = f"{title} S{season}E{episode}"
-                else:
-                    new_name = title
+            else:
+                new_name = title
 
-            elif mode == "movie":
+        # ---------- MOVIES ----------
+        elif mode == "movie":
 
+            if year:
+                new_name = f"{title} ({year})"
+
+            else:
+                new_name = title
+
+        # ---------- AUTO ----------
+        else:
+
+            if season and episode:
+                new_name = f"{title} S{season}E{episode}"
+
+            else:
                 if year:
                     new_name = f"{title} ({year})"
                 else:
                     new_name = title
 
-            else:  # auto detect
+        if quality:
+            new_name += f" {quality}"
 
-                if season and episode:
-                    new_name = f"{title} S{season}E{episode}"
-                else:
-                    if year:
-                        new_name = f"{title} ({year})"
-                    else:
-                        new_name = title
+        new_name = re.sub(r"\s+", " ", new_name).strip() + ext
 
-            if quality:
-                new_name += f" {quality}"
+        os.makedirs("downloads", exist_ok=True)
 
-            if language:
-                new_name += f" {language}"
+        path = os.path.join("downloads", new_name)
 
-            new_name = re.sub(r"\s+", " ", new_name).strip() + ext
+        path = await client.download_media(
+            message,
+            file_name=path,
+            progress=progress_for_pyrogram,
+            progress_args=("Downloading", msg, time.time())
+        )
 
-            # ---------------------------------------------------------
+        caption_tpl = await rexbots.get_caption(message.chat.id)
 
-            msg = await message.reply_text("⬇️ Downloading...")
+        caption = caption_tpl.format(
+            filename=new_name,
+            filesize=humanbytes(media.file_size),
+            duration="N/A"
+        ) if caption_tpl else new_name
 
-            os.makedirs("downloads", exist_ok=True)
+        thumb = await get_thumb(client, message)
 
-            download_path = os.path.join("downloads", new_name)
+        await msg.edit("⬆️ Uploading...")
 
-            path = await client.download_media(
-                message,
-                file_name=download_path,
-                progress=progress_for_pyrogram,
-                progress_args=("Downloading", msg, time.time())
-            )
+        await client.send_document(
+            chat_id=message.chat.id,
+            document=path,
+            caption=caption,
+            thumb=thumb,
+            progress=progress_for_pyrogram,
+            progress_args=("Uploading", msg, time.time())
+        )
 
-            duration_text = await get_duration_safe(message, path)
+        await msg.delete()
 
-            caption_tpl = await rexbots.get_caption(message.chat.id)
-
-            caption = (
-                caption_tpl.format(
-                    filename=new_name,
-                    filesize=humanbytes(size),
-                    duration=duration_text
-                )
-                if caption_tpl else new_name
-            )
-
-            thumb = await get_valid_thumbnail(client, message, media_type)
-
-            await msg.edit("⬆️ Uploading...")
-
-            send_args = dict(
-                chat_id=message.chat.id,
-                caption=caption,
-                thumb=thumb,
-                progress=progress_for_pyrogram,
-                progress_args=("Uploading", msg, time.time())
-            )
-
-            if media_type == "document":
-                await client.send_document(document=path, **send_args)
-
-            elif media_type == "video":
-                await client.send_video(video=path, **send_args)
-
-            else:
-                await client.send_audio(audio=path, **send_args)
-
-            await msg.delete()
-
-        except UserDeactivatedBan:
-            return
-
-        except Exception as e:
-            if msg:
-                await msg.edit(f"❌ Error: {e}")
-
-        finally:
-            if download_path and os.path.exists(download_path):
-                os.remove(download_path)
+        if os.path.exists(path):
+            os.remove(path)
 
 # ======================= END =======================
