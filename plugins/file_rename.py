@@ -5,8 +5,8 @@ import re
 import time
 import asyncio
 import logging
+import subprocess
 from collections import defaultdict
-from PIL import Image
 
 from pyrogram import Client, filters
 from pyrogram.types import Message
@@ -97,25 +97,30 @@ def clean_title(name):
 
 
 # -------------------------------------------------------------
-# THUMBNAIL
+# FAST DURATION DETECTION
 # -------------------------------------------------------------
 
-async def get_thumb(client,message):
+def get_duration(path):
 
     try:
 
-        thumb=await rexbots.get_thumbnail(message.chat.id)
+        cmd=[
+        "ffprobe",
+        "-v","error",
+        "-show_entries","format=duration",
+        "-of","default=noprint_wrappers=1:nokey=1",
+        path
+        ]
 
-        if thumb:
-            return await client.download_media(thumb)
+        result=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
 
-        if message.video and message.video.thumbs:
-            return await client.download_media(message.video.thumbs[0].file_id)
+        seconds=float(result.stdout)
+
+        return convert(int(seconds))
 
     except:
-        pass
 
-    return None
+        return ""
 
 
 # -------------------------------------------------------------
@@ -133,7 +138,7 @@ async def set_prefix(client,message):
     user_prefix[message.from_user.id]=prefix
     rename_active[message.from_user.id]=True
 
-    await message.reply_text("Prefix set")
+    await message.reply_text("Prefix enabled")
 
 
 @Client.on_message(filters.command("setsuffix") & filters.private)
@@ -147,7 +152,7 @@ async def set_suffix(client,message):
     user_suffix[message.from_user.id]=suffix
     rename_active[message.from_user.id]=True
 
-    await message.reply_text("Suffix set")
+    await message.reply_text("Suffix enabled")
 
 
 @Client.on_message(filters.command("clearall") & filters.private)
@@ -195,11 +200,20 @@ async def rename_files(client,message):
 
         _,ext=os.path.splitext(original)
 
-        # remove episode from original
+        # remove episode + title
         remaining=re.sub(r"S\d+E\d+","",original,flags=re.I)
-
-        # remove title
         remaining=re.sub(re.escape(title),"",remaining,flags=re.I)
+
+        # remove extension
+        remaining=os.path.splitext(remaining)[0]
+
+        # remove duplicate patterns
+        remaining=re.sub(r"\.mkv|\.mp4|\.avi","",remaining)
+
+        remaining=remaining.replace("."," ")
+        remaining=remaining.replace("_"," ")
+
+        remaining=re.sub(r"\s+"," ",remaining).strip()
 
         if season and episode:
 
@@ -215,9 +229,7 @@ async def rename_files(client,message):
         if uid in user_suffix:
             new_name=f"{new_name} {user_suffix[uid]}"
 
-        new_name=re.sub(r"\s+"," ",new_name).strip()
-
-        new_name=new_name+ext
+        new_name=re.sub(r"\s+"," ",new_name).strip()+ext
 
         os.makedirs("downloads",exist_ok=True)
 
@@ -230,13 +242,7 @@ async def rename_files(client,message):
             progress_args=("Downloading",msg,time.time())
         )
 
-        duration=""
-
-        if message.video and message.video.duration:
-            duration=convert(int(message.video.duration))
-
-        if message.audio and message.audio.duration:
-            duration=convert(int(message.audio.duration))
+        duration=get_duration(path)
 
         caption_tpl=await rexbots.get_caption(message.chat.id)
 
@@ -246,23 +252,14 @@ async def rename_files(client,message):
             duration=duration
         ) if caption_tpl else new_name
 
-        thumb=await get_thumb(client,message)
-
         await msg.edit("Uploading...")
 
-        send_args=dict(
+        await client.send_document(
             chat_id=message.chat.id,
+            document=path,
             caption=caption,
             progress=progress_for_pyrogram,
             progress_args=("Uploading",msg,time.time())
-        )
-
-        if thumb:
-            send_args["thumb"]=thumb
-
-        await client.send_document(
-            document=path,
-            **send_args
         )
 
         await msg.delete()
@@ -270,7 +267,7 @@ async def rename_files(client,message):
         user_tasks[uid]-=1
 
         if user_tasks[uid]==0:
-            await message.reply_text("Your task finished.")
+            await message.reply_text("✔️ Your task finished")
 
         if os.path.exists(path):
             os.remove(path)
