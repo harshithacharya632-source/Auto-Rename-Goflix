@@ -22,8 +22,9 @@ user_semaphores = defaultdict(lambda: asyncio.Semaphore(1))
 user_prefix = {}
 user_suffix = {}
 rename_active = {}
-
 user_tasks = defaultdict(int)
+
+user_thumb = {}
 
 # -------------------------------------------------------------
 # DETECTION
@@ -31,77 +32,58 @@ user_tasks = defaultdict(int)
 
 QUALITY_PATTERNS = ["2160p","1440p","1080p","720p","480p","360p"]
 
-LANGUAGE_PATTERNS = [
-"Hindi","English","Tamil","Telugu","Kannada",
-"Malayalam","Punjabi","Bengali","Marathi","Dual","Multi"
-]
-
-
 def remove_tags(name):
-
     name = re.sub(r"@\w+", "", name)
     name = re.sub(r"t\.me/\S+", "", name)
-
-    return name
-
+    return name.strip()
 
 def extract_season_episode(name):
-
-    m=re.search(r"S(\d{1,2})E(\d{1,3})",name,re.I)
-
+    m = re.search(r"S(\d{1,2})E(\d{1,3})", name, re.I)
     if m:
-        return m.group(1).zfill(2),m.group(2).zfill(2)
-
-    return None,None
-
+        return m.group(1).zfill(2), m.group(2).zfill(2)
+    return None, None
 
 def extract_quality(name):
-
     for q in QUALITY_PATTERNS:
-        if re.search(q,name,re.I):
+        if re.search(q, name, re.I):
             return q
-
     return ""
 
-
 def extract_bit(name):
-
     m = re.search(r"(10bit|8bit)", name, re.I)
     return m.group(1) if m else ""
 
-
-def extract_year(name):
-
-    m=re.search(r"(19|20)\d{2}",name)
-
-    return m.group(0) if m else ""
-
+def extract_extra(name):
+    patterns = ["WEBRip","HDRip","BluRay","x264","x265","HEVC","PSA","AAC","2CH"]
+    found = []
+    for p in patterns:
+        if re.search(p, name, re.I):
+            found.append(p)
+    return " ".join(found)
 
 def clean_title(name):
 
-    base,_=os.path.splitext(name)
+    base,_ = os.path.splitext(name)
 
-    base=remove_tags(base)
+    base = remove_tags(base)
 
-    base=re.sub(r"S\d+E\d+","",base,flags=re.I)
+    base = re.sub(r"S\d+E\d+","",base,flags=re.I)
+    base = re.sub(r"(2160p|1440p|1080p|720p|480p|360p)","",base,flags=re.I)
+    base = re.sub(r"(10bit|8bit)","",base,flags=re.I)
 
-    base=re.sub(r"(2160p|1440p|1080p|720p|480p|360p)","",base,flags=re.I)
-    base=re.sub(r"(10bit|8bit)","",base,flags=re.I)
+    base = re.sub(r"(WEBRip|HDRip|BluRay|x264|x265|HEVC|PSA|AAC|2CH)","",base,flags=re.I)
 
-    base=base.replace("."," ")
-    base=base.replace("_"," ")
+    base = base.replace("."," ")
+    base = base.replace("_"," ")
 
     return re.sub(r"\s+"," ",base).strip()
-
 
 # -------------------------------------------------------------
 # FAST DURATION DETECTION
 # -------------------------------------------------------------
 
 def get_duration(path):
-
     try:
-
         cmd=[
         "ffprobe",
         "-v","error",
@@ -117,9 +99,26 @@ def get_duration(path):
         return convert(int(seconds))
 
     except:
-
         return ""
 
+# -------------------------------------------------------------
+# THUMBNAIL
+# -------------------------------------------------------------
+
+@Client.on_message(filters.photo & filters.private)
+async def save_thumb(client,message):
+
+    uid = message.from_user.id
+
+    os.makedirs("thumbs",exist_ok=True)
+
+    path = f"thumbs/{uid}.jpg"
+
+    await message.download(path)
+
+    user_thumb[uid] = path
+
+    await message.reply_text("Thumbnail saved successfully")
 
 # -------------------------------------------------------------
 # COMMANDS
@@ -138,7 +137,6 @@ async def set_prefix(client,message):
 
     await message.reply_text("Prefix enabled")
 
-
 @Client.on_message(filters.command("setsuffix") & filters.private)
 async def set_suffix(client,message):
 
@@ -152,7 +150,6 @@ async def set_suffix(client,message):
 
     await message.reply_text("Suffix enabled")
 
-
 @Client.on_message(filters.command("clearall") & filters.private)
 async def clear_all(client,message):
 
@@ -164,7 +161,6 @@ async def clear_all(client,message):
     rename_active[uid]=False
 
     await message.reply_text("Rename settings cleared")
-
 
 # -------------------------------------------------------------
 # MAIN RENAME
@@ -189,9 +185,9 @@ async def rename_files(client,message):
         original=remove_tags(media.file_name)
 
         season,episode=extract_season_episode(original)
-
         quality=extract_quality(original)
         bit=extract_bit(original)
+        extra=extract_extra(original)
 
         title=clean_title(original)
 
@@ -202,13 +198,16 @@ async def rename_files(client,message):
         if season and episode:
             name_parts.append(f"S{season}E{episode}")
 
+        if extra:
+            name_parts.append(extra)
+
         if quality:
             name_parts.append(quality)
 
         if bit:
             name_parts.append(bit)
 
-        # remove duplicates automatically
+        # remove duplicates
         clean_parts=[]
         for p in name_parts:
             if p and p not in clean_parts:
@@ -247,10 +246,13 @@ async def rename_files(client,message):
 
         await msg.edit("Uploading...")
 
+        thumb=user_thumb.get(uid,None)
+
         await client.send_document(
             chat_id=message.chat.id,
             document=path,
             caption=caption,
+            thumb=thumb,
             progress=progress_for_pyrogram,
             progress_args=("Uploading",msg,time.time())
         )
