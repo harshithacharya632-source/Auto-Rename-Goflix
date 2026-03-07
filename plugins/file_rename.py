@@ -19,12 +19,16 @@ from helper.database import rexbots
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
+# concurrency control per user
 user_semaphores = defaultdict(lambda: asyncio.Semaphore(1))
 
 # user settings
 user_prefix = {}
 user_suffix = {}
 rename_active = {}
+
+# task counter per user
+user_tasks = defaultdict(int)
 
 # -------------------------------------------------------------
 # ---------------- DETECTION ----------------------------------
@@ -36,6 +40,7 @@ LANGUAGE_PATTERNS = [
 "Hindi","English","Tamil","Telugu","Kannada",
 "Malayalam","Punjabi","Bengali","Marathi","Dual","Multi"
 ]
+
 
 def remove_tags(name):
 
@@ -129,7 +134,6 @@ async def set_suffix(client,message):
     await message.reply_text(f"✅ Suffix enabled:\n{suffix}\n\nNow send files.")
 
 
-# ---------------- CLEARALL FIX ----------------
 @Client.on_message(filters.command("clearall") & filters.private)
 async def clear_all(client,message):
 
@@ -141,14 +145,12 @@ async def clear_all(client,message):
     if uid in user_suffix:
         del user_suffix[uid]
 
-    # IMPORTANT: disable rename
     rename_active[uid] = False
 
     await message.reply_text(
         "🧹 All rename settings cleared.\n"
         "Auto rename stopped."
     )
-
 
 # -------------------------------------------------------------
 # ---------------- THUMBNAIL ----------------------------------
@@ -181,9 +183,11 @@ async def rename_files(client,message):
 
     uid = message.from_user.id
 
-    # IMPORTANT FIX
-    if not rename_active.get(uid):
-        return
+    # allow rename even if user never set prefix/suffix
+    if uid not in rename_active:
+        rename_active[uid] = True
+
+    user_tasks[uid] += 1
 
     async with user_semaphores[uid]:
 
@@ -310,6 +314,12 @@ async def rename_files(client,message):
                 )
 
         await msg.delete()
+
+        # task counter
+        user_tasks[uid] -= 1
+
+        if user_tasks[uid] == 0:
+            await message.reply_text("✅ Your task finished.")
 
         if os.path.exists(path):
             os.remove(path)
