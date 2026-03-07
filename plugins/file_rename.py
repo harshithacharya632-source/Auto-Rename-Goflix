@@ -17,94 +17,106 @@ from helper.database import rexbots
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-user_semaphores = defaultdict(lambda: asyncio.Semaphore(1))
+# -------------------------------------------------------------
+# USER STORAGE
+# -------------------------------------------------------------
 
+user_semaphores = defaultdict(lambda: asyncio.Semaphore(2))
 user_prefix = {}
 user_suffix = {}
 rename_active = {}
-
 user_tasks = defaultdict(int)
+user_thumb = {}
 
 # -------------------------------------------------------------
 # DETECTION
 # -------------------------------------------------------------
 
 QUALITY_PATTERNS = ["2160p","1440p","1080p","720p","480p","360p"]
+BIT_PATTERNS = ["10bit","8bit","x264","x265","HEVC"]
 
 LANGUAGE_PATTERNS = [
 "Hindi","English","Tamil","Telugu","Kannada",
 "Malayalam","Punjabi","Bengali","Marathi","Dual","Multi"
 ]
 
+# -------------------------------------------------------------
+# CLEAN TAGS
+# -------------------------------------------------------------
 
 def remove_tags(name):
 
     name = re.sub(r"@\w+", "", name)
     name = re.sub(r"t\.me/\S+", "", name)
 
-    return name
+    return name.strip()
 
+# -------------------------------------------------------------
+# SEASON EPISODE
+# -------------------------------------------------------------
 
 def extract_season_episode(name):
 
-    m=re.search(r"S(\d{1,2})E(\d{1,3})",name,re.I)
+    m = re.search(r"S(\d{1,2})E(\d{1,3})", name, re.I)
 
     if m:
-        return m.group(1).zfill(2),m.group(2).zfill(2)
+        return m.group(1).zfill(2), m.group(2).zfill(2)
 
-    return None,None
+    return None, None
 
+# -------------------------------------------------------------
+# QUALITY
+# -------------------------------------------------------------
 
 def extract_quality(name):
 
     for q in QUALITY_PATTERNS:
-        if re.search(q,name,re.I):
-            return q.upper()
+        if re.search(q, name, re.I):
+            return q
 
     return ""
 
+# -------------------------------------------------------------
+# BIT DEPTH
+# -------------------------------------------------------------
 
-def extract_language(name):
+def extract_bit(name):
 
-    langs=[]
+    for b in BIT_PATTERNS:
+        if re.search(b, name, re.I):
+            return b
 
-    for l in LANGUAGE_PATTERNS:
-        if re.search(l,name,re.I):
-            langs.append(l)
+    return ""
 
-    return " / ".join(langs)
-
-
-def extract_year(name):
-
-    m=re.search(r"(19|20)\d{2}",name)
-
-    return m.group(0) if m else ""
-
+# -------------------------------------------------------------
+# CLEAN TITLE
+# -------------------------------------------------------------
 
 def clean_title(name):
 
-    base,_=os.path.splitext(name)
+    base,_ = os.path.splitext(name)
 
-    base=remove_tags(base)
+    base = remove_tags(base)
 
-    base=re.sub(r"S\d+E\d+","",base,flags=re.I)
+    base = re.sub(r"S\d+E\d+", "", base, flags=re.I)
+    base = re.sub(r"\(.*?\)", "", base)
 
-    base=base.replace("."," ")
-    base=base.replace("_"," ")
+    base = base.replace(".", " ")
+    base = base.replace("_", " ")
 
-    return re.sub(r"\s+"," ",base).strip()
+    base = re.sub(r"\s+", " ", base)
 
+    return base.strip()
 
 # -------------------------------------------------------------
-# FAST DURATION DETECTION
+# FAST DURATION
 # -------------------------------------------------------------
 
 def get_duration(path):
 
     try:
 
-        cmd=[
+        cmd = [
         "ffprobe",
         "-v","error",
         "-show_entries","format=duration",
@@ -112,61 +124,78 @@ def get_duration(path):
         path
         ]
 
-        result=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+        result = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 
-        seconds=float(result.stdout)
+        seconds = float(result.stdout)
 
         return convert(int(seconds))
 
     except:
 
-        return ""
-
+        return "Unknown"
 
 # -------------------------------------------------------------
-# COMMANDS
+# PREFIX
 # -------------------------------------------------------------
 
 @Client.on_message(filters.command("setprefix") & filters.private)
 async def set_prefix(client,message):
 
-    if len(message.command)<2:
-        return await message.reply_text("Usage:\n/setprefix TEXT")
+    prefix = " ".join(message.command[1:])
 
-    prefix=" ".join(message.command[1:])
+    user_prefix[message.from_user.id] = prefix
+    rename_active[message.from_user.id] = True
 
-    user_prefix[message.from_user.id]=prefix
-    rename_active[message.from_user.id]=True
+    await message.reply_text("✅ Prefix Enabled")
 
-    await message.reply_text("Prefix enabled")
-
+# -------------------------------------------------------------
+# SUFFIX
+# -------------------------------------------------------------
 
 @Client.on_message(filters.command("setsuffix") & filters.private)
 async def set_suffix(client,message):
 
-    if len(message.command)<2:
-        return await message.reply_text("Usage:\n/setsuffix TEXT")
+    suffix = " ".join(message.command[1:])
 
-    suffix=" ".join(message.command[1:])
+    user_suffix[message.from_user.id] = suffix
+    rename_active[message.from_user.id] = True
 
-    user_suffix[message.from_user.id]=suffix
-    rename_active[message.from_user.id]=True
+    await message.reply_text("✅ Suffix Enabled")
 
-    await message.reply_text("Suffix enabled")
+# -------------------------------------------------------------
+# THUMBNAIL
+# -------------------------------------------------------------
 
+@Client.on_message(filters.photo & filters.private)
+async def save_thumb(client, message):
+
+    uid = message.from_user.id
+
+    os.makedirs("thumbs", exist_ok=True)
+
+    path = f"thumbs/{uid}.jpg"
+
+    await message.download(path)
+
+    user_thumb[uid] = path
+
+    await message.reply_text("🖼 Thumbnail Saved Successfully")
+
+# -------------------------------------------------------------
+# CLEAR
+# -------------------------------------------------------------
 
 @Client.on_message(filters.command("clearall") & filters.private)
 async def clear_all(client,message):
 
-    uid=message.from_user.id
+    uid = message.from_user.id
 
     user_prefix.pop(uid,None)
     user_suffix.pop(uid,None)
 
-    rename_active[uid]=False
+    rename_active[uid] = False
 
-    await message.reply_text("Rename settings cleared")
-
+    await message.reply_text("❌ Rename settings cleared")
 
 # -------------------------------------------------------------
 # MAIN RENAME
@@ -175,98 +204,89 @@ async def clear_all(client,message):
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
 async def rename_files(client,message):
 
-    uid=message.from_user.id
+    uid = message.from_user.id
 
     if uid not in rename_active:
-        rename_active[uid]=True
+        rename_active[uid] = True
 
-    user_tasks[uid]+=1
+    user_tasks[uid] += 1
 
     async with user_semaphores[uid]:
 
-        msg=await message.reply_text("Downloading...")
+        msg = await message.reply_text("📥 Downloading...")
 
-        media=message.document or message.video or message.audio
+        media = message.document or message.video or message.audio
 
-        original=remove_tags(media.file_name)
+        original = remove_tags(media.file_name)
 
-        season,episode=extract_season_episode(original)
+        season,episode = extract_season_episode(original)
+        quality = extract_quality(original)
+        bit = extract_bit(original)
 
-        quality=extract_quality(original)
-        language=extract_language(original)
-        year=extract_year(original)
+        title = clean_title(original)
 
-        title=clean_title(original)
+        _,ext = os.path.splitext(original)
 
-        _,ext=os.path.splitext(original)
-
-        # remove episode + title
-        remaining=re.sub(r"S\d+E\d+","",original,flags=re.I)
-        remaining=re.sub(re.escape(title),"",remaining,flags=re.I)
-
-        # remove extension
-        remaining=os.path.splitext(remaining)[0]
-
-        # remove duplicate patterns
-        remaining=re.sub(r"\.mkv|\.mp4|\.avi","",remaining)
-
-        remaining=remaining.replace("."," ")
-        remaining=remaining.replace("_"," ")
-
-        remaining=re.sub(r"\s+"," ",remaining).strip()
+        name_parts = [title]
 
         if season and episode:
+            name_parts.append(f"S{season}E{episode}")
 
-            new_name=f"{title} S{season}E{episode} {remaining}"
+        if quality:
+            name_parts.append(quality)
 
-        else:
+        if bit:
+            name_parts.append(bit)
 
-            new_name=f"{title} {remaining}"
+        new_name = " ".join(name_parts)
 
         if uid in user_prefix:
-            new_name=f"{user_prefix[uid]} {new_name}"
+            new_name = f"{user_prefix[uid]} {new_name}"
 
         if uid in user_suffix:
-            new_name=f"{new_name} {user_suffix[uid]}"
+            new_name = f"{new_name} {user_suffix[uid]}"
 
-        new_name=re.sub(r"\s+"," ",new_name).strip()+ext
+        new_name = re.sub(r"\s+"," ",new_name).strip() + ext
 
         os.makedirs("downloads",exist_ok=True)
 
-        path=os.path.join("downloads",new_name)
+        path = os.path.join("downloads",new_name)
 
-        path=await client.download_media(
+        path = await client.download_media(
             message,
             file_name=path,
             progress=progress_for_pyrogram,
             progress_args=("Downloading",msg,time.time())
         )
 
-        duration=get_duration(path)
+        duration = get_duration(path)
 
-        caption_tpl=await rexbots.get_caption(message.chat.id)
+        caption_tpl = await rexbots.get_caption(message.chat.id)
 
-        caption=caption_tpl.format(
+        caption = caption_tpl.format(
             filename=new_name,
             filesize=humanbytes(media.file_size),
             duration=duration
-        ) if caption_tpl else new_name
+        ) if caption_tpl else f"📂 {new_name}\n⏱ Duration : {duration}"
 
-        await msg.edit("Uploading...")
+        await msg.edit("📤 Uploading...")
+
+        thumb = user_thumb.get(uid, None)
 
         await client.send_document(
             chat_id=message.chat.id,
             document=path,
             caption=caption,
+            thumb=thumb,
             progress=progress_for_pyrogram,
             progress_args=("Uploading",msg,time.time())
         )
 
         await msg.delete()
 
-        user_tasks[uid]-=1
+        user_tasks[uid] -= 1
 
-        if user_tasks[uid]==0:
+        if user_tasks[uid] == 0:
             await message.reply_text("✔️ Your task finished")
 
         if os.path.exists(path):
