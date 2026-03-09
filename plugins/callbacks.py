@@ -34,24 +34,20 @@ def check_ban(func):
     @wraps(func)
     async def wrapper(client, message, *args, **kwargs):
 
-        try:
-            user_id = message.from_user.id
-            user = await rexbots.col.find_one({"_id": user_id})
+        user_id = message.from_user.id
+        user = await rexbots.col.find_one({"_id": user_id})
 
-            if user and user.get("ban_status", {}).get("is_banned", False):
+        if user and user.get("ban_status", {}).get("is_banned", False):
 
-                keyboard = InlineKeyboardMarkup(
-                    [[InlineKeyboardButton("Contact Admin", url=ADMIN_URL)]]
-                )
+            keyboard = InlineKeyboardMarkup(
+                [[InlineKeyboardButton("Contact Admin", url=ADMIN_URL)]]
+            )
 
-                return await message.reply_text(
-                    "❌ You are banned from using this bot.\n"
-                    "If this is a mistake contact admin.",
-                    reply_markup=keyboard
-                )
-
-        except Exception as e:
-            logger.error(f"Ban check error: {e}")
+            return await message.reply_text(
+                "❌ You are banned from using this bot.\n"
+                "If you think this is a mistake contact admin.",
+                reply_markup=keyboard
+            )
 
         return await func(client, message, *args, **kwargs)
 
@@ -89,52 +85,31 @@ def check_fsub(func):
 
                 return False
 
-            except Exception as e:
-                logger.warning(f"FSUB check error: {e}")
+            except Exception:
                 return False
 
-        try:
+        channels = await rexbots.show_channels()
 
-            channels = await rexbots.show_channels()
+        if not channels or user_id == OWNER_ID:
+            return await func(client, message, *args, **kwargs)
 
-            if not channels or user_id == OWNER_ID:
-                return await func(client, message, *args, **kwargs)
+        for cid in channels:
 
-            for cid in channels:
+            if not await is_sub(cid):
 
-                if not await is_sub(cid):
+                mode = await rexbots.get_channel_mode(cid)
 
-                    mode = await rexbots.get_channel_mode(cid)
+                if mode == "on":
+                    await asyncio.sleep(2)
 
-                    if mode == "on":
-                        await asyncio.sleep(2)
+                    if await is_sub(cid):
+                        continue
 
-                        if await is_sub(cid):
-                            continue
-
-                    return await not_joined(client, message)
-
-        except Exception as e:
-            logger.error(f"Force sub error: {e}")
+                return await not_joined(client, message)
 
         return await func(client, message, *args, **kwargs)
 
     return wrapper
-
-
-# ------------------------------------------------
-# ADMIN CHECK
-# ------------------------------------------------
-
-async def check_admin(filter, client, update):
-
-    try:
-        user_id = update.from_user.id
-        return user_id == OWNER_ID or await rexbots.admin_exist(user_id)
-
-    except Exception as e:
-        logger.error(f"Admin check error: {e}")
-        return False
 
 
 # ------------------------------------------------
@@ -168,8 +143,7 @@ async def not_joined(client: Client, message: Message):
             except UserNotParticipant:
                 is_member = False
 
-            except Exception as e:
-                logger.warning(f"Membership check error: {e}")
+            except Exception:
                 is_member = False
 
             if not is_member:
@@ -204,109 +178,41 @@ async def not_joined(client: Client, message: Message):
 
         await message.reply_photo(
             photo=FSUB_PIC,
-            caption="Join required channels to use this bot.",
+            caption="Join required channels to use the bot.",
             reply_markup=InlineKeyboardMarkup(buttons)
         )
 
     except Exception as e:
-        logger.error(f"not_joined error: {e}")
-        await temp.edit("⚠️ Error occurred. Please contact admin.")
+
+        await temp.edit(f"Error: {e}")
 
 
 # ------------------------------------------------
-# CLEAR AUTO RENAME
+# CALLBACK HANDLER (THIS FIXES YOUR ERROR)
 # ------------------------------------------------
 
-@Client.on_message(filters.private & filters.command("clearall"))
-@check_ban
-@check_fsub
-async def clear_all_command(client, message):
+@Client.on_callback_query()
+async def cb_handler(client: Client, query: CallbackQuery):
 
-    user_id = message.from_user.id
-
-    await rexbots.col.update_one(
-        {"_id": user_id},
-        {"$unset": {"format_template": ""}}
-    )
-
-    await message.reply_text(
-        "✅ **Auto Rename Disabled**\n\n"
-        "Use `/autorename` to enable again."
-    )
-
-
-# ------------------------------------------------
-# AUTO RENAME TEMPLATE
-# ------------------------------------------------
-
-@Client.on_message(filters.private & filters.command("autorename"))
-@check_ban
-@check_fsub
-async def auto_rename_command(client, message):
-
-    user_id = message.from_user.id
-
-    parts = message.text.split(maxsplit=1)
-
-    if len(parts) < 2:
-
-        return await message.reply_text(
-            "**Usage Example**\n\n"
-            "`/autorename {filename} S{season}E{episode} {quality}`\n\n"
-            "`/autorename {filename} {quality}`"
-        )
-
-    template = parts[1].strip()
-
-    await rexbots.set_format_template(user_id, template)
-
-    await message.reply_text(
-        f"✅ **Template Saved**\n\n"
-        f"`{template}`\n\n"
-        "Now send files to rename."
-    )
-
-
-# ------------------------------------------------
-# SET MEDIA TYPE
-# ------------------------------------------------
-
-@Client.on_message(filters.private & filters.command("setmedia"))
-@check_ban
-@check_fsub
-async def set_media_command(client, message):
-
-    keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("📄 Document", callback_data="setmedia_document")],
-        [InlineKeyboardButton("🎥 Video", callback_data="setmedia_video")]
-    ])
-
-    await message.reply_text(
-        "Select preferred media type:",
-        reply_markup=keyboard
-    )
-
-
-# ------------------------------------------------
-# HANDLE MEDIA SELECTION
-# ------------------------------------------------
-
-@Client.on_callback_query(filters.regex("^setmedia_"))
-async def handle_media_selection(client, callback_query: CallbackQuery):
+    data = query.data
 
     try:
 
-        user_id = callback_query.from_user.id
-        media_type = callback_query.data.split("_", 1)[1]
+        # MEDIA SELECTION
+        if data.startswith("setmedia_"):
 
-        await rexbots.set_media_preference(user_id, media_type)
+            user_id = query.from_user.id
+            media_type = data.split("_", 1)[1]
 
-        await callback_query.answer("Saved")
+            await rexbots.set_media_preference(user_id, media_type)
 
-        await callback_query.message.edit_text(
-            f"✅ Media preference set to **{media_type}**"
-        )
+            await query.answer("Saved")
+
+            await query.message.edit_text(
+                f"✅ Media preference set to **{media_type}**"
+            )
 
     except Exception as e:
-        logger.error(f"Media callback error: {e}")
-        await callback_query.answer("Error occurred", show_alert=True)
+
+        logger.error(f"Callback error: {e}")
+        await query.answer("Error occurred", show_alert=True)
