@@ -1,5 +1,3 @@
-# ======================= FILE_RENAME.py =======================
-
 import os
 import re
 import time
@@ -9,6 +7,7 @@ import subprocess
 from collections import defaultdict
 
 from pyrogram import Client, filters
+from pyrogram.errors import FloodWait
 from pyrogram.types import Message
 
 from helper.utils import progress_for_pyrogram, humanbytes, convert
@@ -17,14 +16,16 @@ from helper.database import rexbots
 logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-user_semaphores = defaultdict(lambda: asyncio.Semaphore(1))
+# -------------------------------------------------------------
+# USER DATA
+# -------------------------------------------------------------
 
 user_prefix = {}
 user_suffix = {}
-rename_active = {}
-user_tasks = defaultdict(int)
-
 user_thumb = {}
+
+user_file_list = defaultdict(list)
+user_batch_task = {}
 
 # -------------------------------------------------------------
 # DETECTION
@@ -33,7 +34,6 @@ user_thumb = {}
 QUALITY_PATTERNS = ["2160p","1440p","1080p","720p","480p","360p"]
 
 def remove_tags(name):
-    name = re.sub(r"@\w+", "", name)
     name = re.sub(r"t\.me/\S+", "", name)
     return name.strip()
 
@@ -55,9 +55,9 @@ def extract_bit(name):
 
 def extract_extra(name):
     patterns = ["WEBRip","HDRip","BluRay","x264","x265","HEVC","PSA","AAC","2CH"]
-    found = []
+    found=[]
     for p in patterns:
-        if re.search(p, name, re.I):
+        if re.search(p,name,re.I):
             found.append(p)
     return " ".join(found)
 
@@ -79,7 +79,7 @@ def clean_title(name):
     return re.sub(r"\s+"," ",base).strip()
 
 # -------------------------------------------------------------
-# FAST DURATION DETECTION
+# DURATION
 # -------------------------------------------------------------
 
 def get_duration(path):
@@ -94,7 +94,7 @@ def get_duration(path):
 
         result=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
 
-        seconds=float(result.stdout)
+        seconds=float(result.stdout.decode().strip())
 
         return convert(int(seconds))
 
@@ -121,7 +121,7 @@ async def save_thumb(client,message):
     await message.reply_text("Thumbnail saved successfully")
 
 # -------------------------------------------------------------
-# COMMANDS
+# PREFIX / SUFFIX
 # -------------------------------------------------------------
 
 @Client.on_message(filters.command("setprefix") & filters.private)
@@ -130,10 +130,7 @@ async def set_prefix(client,message):
     if len(message.command)<2:
         return await message.reply_text("Usage:\n/setprefix TEXT")
 
-    prefix=" ".join(message.command[1:])
-
-    user_prefix[message.from_user.id]=prefix
-    rename_active[message.from_user.id]=True
+    user_prefix[message.from_user.id]=" ".join(message.command[1:])
 
     await message.reply_text("Prefix enabled")
 
@@ -143,128 +140,138 @@ async def set_suffix(client,message):
     if len(message.command)<2:
         return await message.reply_text("Usage:\n/setsuffix TEXT")
 
-    suffix=" ".join(message.command[1:])
-
-    user_suffix[message.from_user.id]=suffix
-    rename_active[message.from_user.id]=True
+    user_suffix[message.from_user.id]=" ".join(message.command[1:])
 
     await message.reply_text("Suffix enabled")
 
-@Client.on_message(filters.command("clearall") & filters.private)
-async def clear_all(client,message):
-
-    uid=message.from_user.id
-
-    user_prefix.pop(uid,None)
-    user_suffix.pop(uid,None)
-
-    rename_active[uid]=False
-
-    await message.reply_text("Rename settings cleared")
-
 # -------------------------------------------------------------
-# MAIN RENAME
+# BATCH FILE DETECTION
 # -------------------------------------------------------------
 
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
 async def rename_files(client,message):
 
+    uid = message.from_user.id
+
+    user_file_list[uid].append(message)
+
+    if uid in user_batch_task:
+        return
+
+    user_batch_task[uid] = True
+
+    await asyncio.sleep(3)
+
+    files = user_file_list[uid]
+
+    total_files=len(files)
+
+    await message.reply_text(
+        f"📂 {total_files} files detected\n🚀 Rename process started..."
+    )
+
+    for msg in files:
+
+        await process_file(client,msg)
+
+    await message.reply_text("✅ Your task finished")
+
+    user_file_list[uid].clear()
+
+    user_batch_task.pop(uid,None)
+
+# -------------------------------------------------------------
+# PROCESS SINGLE FILE
+# -------------------------------------------------------------
+
+async def process_file(client,message):
+
     uid=message.from_user.id
 
-    if uid not in rename_active:
-        rename_active[uid]=True
+    media=message.document or message.video or message.audio
 
-    user_tasks[uid]+=1
+    original=remove_tags(media.file_name)
 
-    async with user_semaphores[uid]:
+    season,episode=extract_season_episode(original)
+    quality=extract_quality(original)
+    bit=extract_bit(original)
+    extra=extract_extra(original)
 
-        msg=await message.reply_text("Downloading...")
+    title=clean_title(original)
 
-        media=message.document or message.video or message.audio
+    _,ext=os.path.splitext(original)
 
-        original=remove_tags(media.file_name)
+    name_parts=[title]
 
-        season,episode=extract_season_episode(original)
-        quality=extract_quality(original)
-        bit=extract_bit(original)
-        extra=extract_extra(original)
+    if season and episode:
+        name_parts.append(f"S{season}E{episode}")
 
-        title=clean_title(original)
+    if extra:
+        name_parts.append(extra)
 
-        _,ext=os.path.splitext(original)
+    if quality:
+        name_parts.append(quality)
 
-        name_parts=[title]
+    if bit:
+        name_parts.append(bit)
 
-        if season and episode:
-            name_parts.append(f"S{season}E{episode}")
+    new_name=" ".join(name_parts)
 
-        if extra:
-            name_parts.append(extra)
+    if uid in user_prefix:
+        new_name=f"{user_prefix[uid]} {new_name}"
 
-        if quality:
-            name_parts.append(quality)
+    if uid in user_suffix:
+        new_name=f"{new_name} {user_suffix[uid]}"
 
-        if bit:
-            name_parts.append(bit)
+    new_name=re.sub(r"\s+"," ",new_name).strip()+ext
 
-        # remove duplicates
-        clean_parts=[]
-        for p in name_parts:
-            if p and p not in clean_parts:
-                clean_parts.append(p)
+    os.makedirs("downloads",exist_ok=True)
 
-        new_name=" ".join(clean_parts)
+    path=os.path.join("downloads",new_name)
 
-        if uid in user_prefix:
-            new_name=f"{user_prefix[uid]} {new_name}"
+    msg=await message.reply_text("⬇️ Downloading...")
 
-        if uid in user_suffix:
-            new_name=f"{new_name} {user_suffix[uid]}"
+    path=await client.download_media(
+        message,
+        file_name=path,
+        progress=progress_for_pyrogram,
+        progress_args=("Downloading",msg,time.time())
+    )
 
-        new_name=re.sub(r"\s+"," ",new_name).strip()+ext
+    duration=get_duration(path)
 
-        os.makedirs("downloads",exist_ok=True)
+    caption_tpl=await rexbots.get_caption(message.chat.id)
 
-        path=os.path.join("downloads",new_name)
+    caption=caption_tpl.format(
+        filename=new_name,
+        filesize=humanbytes(media.file_size),
+        duration=duration
+    ) if caption_tpl else new_name
 
-        path=await client.download_media(
-            message,
-            file_name=path,
-            progress=progress_for_pyrogram,
-            progress_args=("Downloading",msg,time.time())
-        )
+    await msg.edit("⬆️ Uploading...")
 
-        duration=get_duration(path)
+    thumb=user_thumb.get(uid,None)
 
-        caption_tpl=await rexbots.get_caption(message.chat.id)
+    while True:
 
-        caption=caption_tpl.format(
-            filename=new_name,
-            filesize=humanbytes(media.file_size),
-            duration=duration
-        ) if caption_tpl else new_name
+        try:
 
-        await msg.edit("Uploading...")
+            await client.send_document(
+                chat_id=message.chat.id,
+                document=path,
+                caption=caption,
+                thumb=thumb,
+                progress=progress_for_pyrogram,
+                progress_args=("Uploading",msg,time.time())
+            )
 
-        thumb=user_thumb.get(uid,None)
+            break
 
-        await client.send_document(
-            chat_id=message.chat.id,
-            document=path,
-            caption=caption,
-            thumb=thumb,
-            progress=progress_for_pyrogram,
-            progress_args=("Uploading",msg,time.time())
-        )
+        except FloodWait as e:
 
-        await msg.delete()
+            await asyncio.sleep(e.value)
 
-        user_tasks[uid]-=1
+    await msg.delete()
 
-        if user_tasks[uid]==0:
-            await message.reply_text("✅ Your task finished")
-
-        if os.path.exists(path):
-            os.remove(path)
-
-# ======================= END =======================
+    if os.path.exists(path):
+        os.remove(path)
