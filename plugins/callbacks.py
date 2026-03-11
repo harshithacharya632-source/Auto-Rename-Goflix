@@ -1,7 +1,5 @@
 # ----------------------------------------
-# 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
-# 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
-# 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
+
 # ----------------------------------------
 import asyncio
 import logging
@@ -17,54 +15,52 @@ from config import Config
 from plugins.helper_func import *
 from plugins.Metadata import metadata_callback
 # ----------------------------------------
-# 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
-# 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
-# 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
+
 # ----------------------------------------
 logger = logging.getLogger(__name__)
 # ----------------------------------------
-# 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
-# 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
-# 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
+
 # ----------------------------------------
 def generate_random_alphanumeric():
     characters = string.ascii_letters + string.digits
     return ''.join(random.choice(characters) for _ in range(8))
 # ----------------------------------------
-# 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
-# 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
-# 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
+
 # ----------------------------------------
 @Client.on_callback_query()
 async def cb_handler(client, query: CallbackQuery):
+
     data = query.data
+    user_id = query.from_user.id
+
     # ----------------------------------------
-# START RENAME BUTTON
-# ----------------------------------------
+    # START RENAME BUTTON
+    # ----------------------------------------
 
-if data == "start_rename":
+    if data == "start_rename":
 
-    from plugins.rename import user_file_list, user_batch_task, process_file
+        from plugins.rename import user_file_list, user_batch_task, process_file
 
-    uid = query.from_user.id
+        uid = query.from_user.id
 
-    files = user_file_list.get(uid, [])
+        files = user_file_list.get(uid, [])
 
-    if not files:
-        return await query.answer("No files found", show_alert=True)
+        if not files:
+            return await query.answer("No files found", show_alert=True)
 
-    await query.message.edit_text("🚀 Rename process started...")
+        await query.message.edit_text("🚀 Rename process started...")
 
-    for msg in files:
-        await process_file(client, msg)
+        for msg in files:
+            await process_file(client, msg)
 
-    await query.message.reply_text("✅ Your task finished")
+        await query.message.reply_text("✅ Your task finished")
 
-    user_file_list[uid].clear()
-    user_batch_task.pop(uid, None)
+        user_file_list[uid].clear()
+        user_batch_task.pop(uid, None)
 
-    return
-    #####OOOOOOOOO
+        return
+
+    ##### OOOOOOOOO
     user_id = query.from_user.id
 
     try:
