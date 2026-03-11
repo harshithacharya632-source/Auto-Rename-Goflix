@@ -8,7 +8,7 @@ from collections import defaultdict
 
 from pyrogram import Client, filters
 from pyrogram.errors import FloodWait
-from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
+from pyrogram.types import Message
 
 from helper.utils import progress_for_pyrogram, humanbytes, convert
 from helper.database import rexbots
@@ -190,35 +190,30 @@ async def rename_files(client,message):
 
     total_files=len(files)
 
-    buttons = InlineKeyboardMarkup([
-        [InlineKeyboardButton("🚀 Start Rename", callback_data="start_rename")]
-    ])
-
     await message.reply_text(
-        f"📂 {total_files} files detected\n\nClick Start to begin renaming",
-        reply_markup=buttons
+        f"📂 {total_files} files detected\n\nSend /renamestart to begin renaming"
     )
 
 # -------------------------------------------------------------
-# START RENAME BUTTON
+# START RENAME COMMAND
 # -------------------------------------------------------------
 
-@Client.on_callback_query(filters.regex("start_rename"))
-async def start_rename(client,query):
+@Client.on_message(filters.command("renamestart") & filters.private)
+async def start_rename(client,message):
 
-    uid = query.from_user.id
+    uid = message.from_user.id
 
     files = user_file_list.get(uid,[])
 
     if not files:
-        return await query.answer("No files found",show_alert=True)
+        return await message.reply_text("❌ No files found")
 
-    await query.message.edit("🚀 Rename process started...")
+    await message.reply_text("🚀 Rename process started...")
 
     for msg in files:
         await process_file(client,msg)
 
-    await query.message.reply_text("✅ Your task finished")
+    await message.reply_text("✅ Your task finished")
 
     user_file_list[uid].clear()
 
