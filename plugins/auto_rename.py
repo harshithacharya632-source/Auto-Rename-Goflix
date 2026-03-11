@@ -25,6 +25,7 @@ user_suffix = {}
 user_thumb = {}
 
 user_file_list = defaultdict(list)
+detect_message = {}
 
 MAX_FILES = 30
 
@@ -164,7 +165,7 @@ async def clear_all(client,message):
     await message.reply_text("✅ Prefix and Suffix cleared")
 
 # -------------------------------------------------------------
-# BATCH FILE DETECTION
+# FILE DETECTION (FIXED)
 # -------------------------------------------------------------
 
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
@@ -173,20 +174,26 @@ async def rename_files(client,message):
     uid = message.from_user.id
 
     if len(user_file_list[uid]) >= MAX_FILES:
-        return await message.reply_text(
-            "❌ Maximum 30 files allowed per batch."
-        )
+        return await message.reply_text("❌ Maximum 30 files allowed.")
 
     user_file_list[uid].append(message)
 
     total_files=len(user_file_list[uid])
 
-    await message.reply_text(
-        f"📂 {total_files} files detected\n\nSend /renamestart to begin renaming"
-    )
+    text=f"📂 {total_files} files detected\n\nSend /renamestart to begin renaming"
+
+    if uid in detect_message:
+        try:
+            await detect_message[uid].edit_text(text)
+        except:
+            detect_message.pop(uid,None)
+
+    else:
+        msg=await message.reply_text(text)
+        detect_message[uid]=msg
 
 # -------------------------------------------------------------
-# START RENAME COMMAND
+# START RENAME
 # -------------------------------------------------------------
 
 @Client.on_message(filters.command("renamestart") & filters.private)
@@ -197,19 +204,22 @@ async def start_rename(client,message):
     files = user_file_list.get(uid,[])
 
     if not files:
-        return await message.reply_text("❌ No files found")
+        return await message.reply_text("❌ Send files first.")
 
     await message.reply_text("🚀 Rename process started...")
 
     for msg in files:
         await process_file(client,msg)
 
-    await message.reply_text("✅ Your task finished")
+    await message.reply_text("✅ Rename completed")
 
     user_file_list[uid].clear()
 
+    if uid in detect_message:
+        detect_message.pop(uid)
+
 # -------------------------------------------------------------
-# PROCESS SINGLE FILE
+# PROCESS FILE
 # -------------------------------------------------------------
 
 async def process_file(client,message):
@@ -229,7 +239,6 @@ async def process_file(client,message):
 
     _,ext=os.path.splitext(original)
 
-    # FIX SERIES TITLE BEFORE SxxExx
     if season and episode:
         parts=re.split(r"S\d{1,2}E\d{1,3}", original, flags=re.I)
         series_name=clean_title(parts[0])
