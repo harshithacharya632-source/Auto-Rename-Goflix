@@ -8,7 +8,7 @@ from collections import defaultdict
 
 from pyrogram import Client, filters
 from pyrogram.errors import FloodWait
-from pyrogram.types import Message
+from pyrogram.types import Message, InlineKeyboardMarkup, InlineKeyboardButton
 
 from helper.utils import progress_for_pyrogram, humanbytes, convert
 from helper.database import rexbots
@@ -26,6 +26,8 @@ user_thumb = {}
 
 user_file_list = defaultdict(list)
 user_batch_task = {}
+
+MAX_FILES = 30
 
 # -------------------------------------------------------------
 # DETECTION
@@ -145,6 +147,23 @@ async def set_suffix(client,message):
     await message.reply_text("Suffix enabled")
 
 # -------------------------------------------------------------
+# CLEAR PREFIX + SUFFIX
+# -------------------------------------------------------------
+
+@Client.on_message(filters.command("clear") & filters.private)
+async def clear_all(client,message):
+
+    uid = message.from_user.id
+
+    if uid in user_prefix:
+        user_prefix.pop(uid)
+
+    if uid in user_suffix:
+        user_suffix.pop(uid)
+
+    await message.reply_text("✅ Prefix and Suffix cleared")
+
+# -------------------------------------------------------------
 # BATCH FILE DETECTION
 # -------------------------------------------------------------
 
@@ -152,6 +171,11 @@ async def set_suffix(client,message):
 async def rename_files(client,message):
 
     uid = message.from_user.id
+
+    if len(user_file_list[uid]) >= MAX_FILES:
+        return await message.reply_text(
+            "❌ Maximum 30 files allowed per batch.\nPlease wait until current task finishes."
+        )
 
     user_file_list[uid].append(message)
 
@@ -166,15 +190,35 @@ async def rename_files(client,message):
 
     total_files=len(files)
 
+    buttons = InlineKeyboardMarkup([
+        [InlineKeyboardButton("🚀 Start Rename", callback_data="start_rename")]
+    ])
+
     await message.reply_text(
-        f"📂 {total_files} files detected\n🚀 Rename process started..."
+        f"📂 {total_files} files detected\n\nClick Start to begin renaming",
+        reply_markup=buttons
     )
 
-    for msg in files:
+# -------------------------------------------------------------
+# START RENAME BUTTON
+# -------------------------------------------------------------
 
+@Client.on_callback_query(filters.regex("start_rename"))
+async def start_rename(client,query):
+
+    uid = query.from_user.id
+
+    files = user_file_list.get(uid,[])
+
+    if not files:
+        return await query.answer("No files found",show_alert=True)
+
+    await query.message.edit("🚀 Rename process started...")
+
+    for msg in files:
         await process_file(client,msg)
 
-    await message.reply_text("✅ Your task finished")
+    await query.message.reply_text("✅ Your task finished")
 
     user_file_list[uid].clear()
 
