@@ -25,7 +25,6 @@ user_suffix = {}
 user_thumb = {}
 
 user_file_list = defaultdict(list)
-user_batch_task = {}
 
 MAX_FILES = 30
 
@@ -74,7 +73,7 @@ def clean_title(name):
     base = re.sub(r"(2160p|1440p|1080p|720p|480p|360p)","",base,flags=re.I)
     base = re.sub(r"(10bit|8bit)","",base,flags=re.I)
 
-    base = re.sub(r"(WEBRip|HDRip|BluRay|x264|x265|HEVC|PSA|AAC|2CH)","",base,flags=re.I)
+    base = re.sub(r"(WEBRip|HDRip|BluRay|x264|x265|HEVC|PSA|AAC|2CH|DUAL AUDIO|JAP|ENG)","",base,flags=re.I)
 
     base = base.replace("."," ")
     base = base.replace("_"," ")
@@ -121,7 +120,7 @@ async def save_thumb(client,message):
 
     user_thumb[uid] = path
 
-    await message.reply_text("Thumbnail saved successfully")
+    await message.reply_text("✅ Thumbnail saved successfully")
 
 # -------------------------------------------------------------
 # PREFIX / SUFFIX
@@ -135,7 +134,7 @@ async def set_prefix(client,message):
 
     user_prefix[message.from_user.id]=" ".join(message.command[1:])
 
-    await message.reply_text("Prefix enabled")
+    await message.reply_text("✅ Prefix enabled")
 
 @Client.on_message(filters.command("setsuffix") & filters.private)
 async def set_suffix(client,message):
@@ -145,7 +144,7 @@ async def set_suffix(client,message):
 
     user_suffix[message.from_user.id]=" ".join(message.command[1:])
 
-    await message.reply_text("Suffix enabled")
+    await message.reply_text("✅ Suffix enabled")
 
 # -------------------------------------------------------------
 # CLEAR PREFIX + SUFFIX
@@ -175,21 +174,12 @@ async def rename_files(client,message):
 
     if len(user_file_list[uid]) >= MAX_FILES:
         return await message.reply_text(
-            "❌ Maximum 30 files allowed per batch.\nPlease wait until current task finishes."
+            "❌ Maximum 30 files allowed per batch."
         )
 
     user_file_list[uid].append(message)
 
-    if uid in user_batch_task:
-        return
-
-    user_batch_task[uid] = True
-
-    await asyncio.sleep(3)
-
-    files = user_file_list[uid]
-
-    total_files=len(files)
+    total_files=len(user_file_list[uid])
 
     await message.reply_text(
         f"📂 {total_files} files detected\n\nSend /renamestart to begin renaming"
@@ -218,8 +208,6 @@ async def start_rename(client,message):
 
     user_file_list[uid].clear()
 
-    user_batch_task.pop(uid,None)
-
 # -------------------------------------------------------------
 # PROCESS SINGLE FILE
 # -------------------------------------------------------------
@@ -241,15 +229,18 @@ async def process_file(client,message):
 
     _,ext=os.path.splitext(original)
 
-    # FIX: place SxxExx after series name
-    words = title.split(" ")
+    # FIX SERIES TITLE BEFORE SxxExx
+    if season and episode:
+        parts=re.split(r"S\d{1,2}E\d{1,3}", original, flags=re.I)
+        series_name=clean_title(parts[0])
+        rest_title=title.replace(series_name,"").strip()
 
-    if season and episode and len(words) > 1:
-        new_title = f"{words[0]} S{season}E{episode} {' '.join(words[1:])}"
-    elif season and episode:
-        new_title = f"{title} S{season}E{episode}"
+        if rest_title:
+            new_title=f"{series_name} S{season}E{episode} {rest_title}"
+        else:
+            new_title=f"{series_name} S{season}E{episode}"
     else:
-        new_title = title
+        new_title=title
 
     name_parts=[new_title]
 
