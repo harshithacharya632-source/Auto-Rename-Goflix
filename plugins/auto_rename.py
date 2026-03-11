@@ -1,303 +1,317 @@
-# ----------------------------------------
-# 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
-# 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
-# ----------------------------------------
-
-from pyrogram import Client, filters
-from pyrogram.types import Message, InlineKeyboardButton, InlineKeyboardMarkup, CallbackQuery
-from pyrogram.enums import ChatAction, ChatMemberStatus
-from pyrogram.errors import UserNotParticipant
-from datetime import datetime, timedelta
-from helper.database import rexbots
-from functools import wraps
-from config import Config
+import os
+import re
+import time
 import asyncio
 import logging
+import subprocess
+from collections import defaultdict
 
+from pyrogram import Client, filters
+from pyrogram.errors import FloodWait
+from pyrogram.types import Message
+
+from helper.utils import progress_for_pyrogram, humanbytes, convert
+from helper.database import rexbots
+
+logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
-chat_data_cache = {}
+# -------------------------------------------------------------
+# USER DATA
+# -------------------------------------------------------------
 
-ADMIN_URL = Config.ADMIN_URL
-FSUB_PIC = Config.FSUB_PIC
-BOT_USERNAME = Config.BOT_USERNAME
-OWNER_ID = Config.OWNER_ID
+user_prefix = {}
+user_suffix = {}
+user_thumb = {}
 
-FSUB_LINK_EXPIRY = 10
+user_file_list = defaultdict(list)
+user_batch_task = {}
 
+MAX_FILES = 30
 
-# ------------------------------------------------
-# BAN CHECK
-# ------------------------------------------------
+# -------------------------------------------------------------
+# DETECTION
+# -------------------------------------------------------------
 
-def check_ban(func):
-    @wraps(func)
-    async def wrapper(client, message, *args, **kwargs):
+QUALITY_PATTERNS = ["2160p","1440p","1080p","720p","480p","360p"]
 
-        user_id = message.from_user.id
-        user = await rexbots.col.find_one({"_id": user_id})
+def remove_tags(name):
+    name = re.sub(r"t\.me/\S+", "", name)
+    return name.strip()
 
-        if user and user.get("ban_status", {}).get("is_banned", False):
+def extract_season_episode(name):
+    m = re.search(r"S(\d{1,2})E(\d{1,3})", name, re.I)
+    if m:
+        return m.group(1).zfill(2), m.group(2).zfill(2)
+    return None, None
 
-            keyboard = InlineKeyboardMarkup(
-                [[InlineKeyboardButton("Contact Admin", url=ADMIN_URL)]]
-            )
+def extract_quality(name):
+    for q in QUALITY_PATTERNS:
+        if re.search(q, name, re.I):
+            return q
+    return ""
 
-            return await message.reply_text(
-                "❌ You are banned from using this bot.\n"
-                "If you think this is a mistake contact admin.",
-                reply_markup=keyboard
-            )
+def extract_bit(name):
+    m = re.search(r"(10bit|8bit)", name, re.I)
+    return m.group(1) if m else ""
 
-        return await func(client, message, *args, **kwargs)
+def extract_extra(name):
+    patterns = ["WEBRip","HDRip","BluRay","x264","x265","HEVC","PSA","AAC","2CH"]
+    found=[]
+    for p in patterns:
+        if re.search(p,name,re.I):
+            found.append(p)
+    return " ".join(found)
 
-    return wrapper
+def clean_title(name):
 
+    base,_ = os.path.splitext(name)
 
-# ------------------------------------------------
-# FORCE SUB CHECK
-# ------------------------------------------------
+    base = remove_tags(base)
 
-def check_fsub(func):
-    @wraps(func)
-    async def wrapper(client, message, *args, **kwargs):
+    # ❌ Removed SxxExx removal so episode name stays correct
 
-        user_id = message.from_user.id
+    base = re.sub(r"(2160p|1440p|1080p|720p|480p|360p)","",base,flags=re.I)
+    base = re.sub(r"(10bit|8bit)","",base,flags=re.I)
 
-        async def is_sub(client, user_id, channel_id):
+    base = re.sub(r"(WEBRip|HDRip|BluRay|x264|x265|HEVC|PSA|AAC|2CH)","",base,flags=re.I)
 
-            try:
-                member = await client.get_chat_member(channel_id, user_id)
+    base = base.replace("."," ")
+    base = base.replace("_"," ")
 
-                return member.status in {
-                    ChatMemberStatus.OWNER,
-                    ChatMemberStatus.ADMINISTRATOR,
-                    ChatMemberStatus.MEMBER
-                }
+    return re.sub(r"\s+"," ",base).strip()
 
-            except UserNotParticipant:
+# -------------------------------------------------------------
+# DURATION
+# -------------------------------------------------------------
 
-                mode = await rexbots.get_channel_mode(channel_id)
-
-                if mode == "on":
-                    exists = await rexbots.req_user_exist(channel_id, user_id)
-                    return exists
-
-                return False
-
-            except Exception:
-                return False
-
-        async def is_subscribed():
-
-            channels = await rexbots.show_channels()
-
-            if not channels:
-                return True
-
-            if user_id == OWNER_ID:
-                return True
-
-            for cid in channels:
-
-                if not await is_sub(client, user_id, cid):
-
-                    mode = await rexbots.get_channel_mode(cid)
-
-                    if mode == "on":
-                        await asyncio.sleep(2)
-
-                        if await is_sub(client, user_id, cid):
-                            continue
-
-                    return False
-
-            return True
-
-        if not await is_subscribed():
-            return await not_joined(client, message)
-
-        return await func(client, message, *args, **kwargs)
-
-    return wrapper
-
-
-# ------------------------------------------------
-# ADMIN CHECK
-# ------------------------------------------------
-
-async def check_admin(filter, client, update):
-
+def get_duration(path):
     try:
-        user_id = update.from_user.id
-        return user_id == OWNER_ID or await rexbots.admin_exist(user_id)
+        cmd=[
+        "ffprobe",
+        "-v","error",
+        "-show_entries","format=duration",
+        "-of","default=noprint_wrappers=1:nokey=1",
+        path
+        ]
 
-    except Exception:
-        return False
+        result=subprocess.run(cmd,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
 
+        seconds=float(result.stdout.decode().strip())
 
-# ------------------------------------------------
-# NOT JOINED MESSAGE
-# ------------------------------------------------
+        return convert(int(seconds))
 
-async def not_joined(client: Client, message: Message):
+    except:
+        return ""
 
-    temp = await message.reply("Checking subscription...")
+# -------------------------------------------------------------
+# THUMBNAIL
+# -------------------------------------------------------------
 
-    user_id = message.from_user.id
-    buttons = []
+@Client.on_message(filters.photo & filters.private)
+async def save_thumb(client,message):
 
-    try:
+    uid = message.from_user.id
 
-        channels = await rexbots.show_channels()
+    os.makedirs("thumbs",exist_ok=True)
 
-        for chat_id in channels:
+    path = f"thumbs/{uid}.jpg"
 
-            await message.reply_chat_action(ChatAction.TYPING)
+    await message.download(path)
 
-            try:
-                member = await client.get_chat_member(chat_id, user_id)
+    user_thumb[uid] = path
 
-                is_member = member.status in {
-                    ChatMemberStatus.OWNER,
-                    ChatMemberStatus.ADMINISTRATOR,
-                    ChatMemberStatus.MEMBER
-                }
+    await message.reply_text("Thumbnail saved successfully")
 
-            except UserNotParticipant:
-                is_member = False
-            except Exception:
-                is_member = False
+# -------------------------------------------------------------
+# PREFIX / SUFFIX
+# -------------------------------------------------------------
 
-            if not is_member:
+@Client.on_message(filters.command("setprefix") & filters.private)
+async def set_prefix(client,message):
 
-                if chat_id in chat_data_cache:
-                    data = chat_data_cache[chat_id]
-                else:
-                    data = await client.get_chat(chat_id)
-                    chat_data_cache[chat_id] = data
+    if len(message.command)<2:
+        return await message.reply_text("Usage:\n/setprefix TEXT")
 
-                name = data.title
+    user_prefix[message.from_user.id]=" ".join(message.command[1:])
 
-                if data.username:
-                    link = f"https://t.me/{data.username}"
-                else:
-                    invite = await client.create_chat_invite_link(
-                        chat_id,
-                        expire_date=datetime.utcnow() + timedelta(seconds=FSUB_LINK_EXPIRY)
-                    )
-                    link = invite.invite_link
+    await message.reply_text("Prefix enabled")
 
-                buttons.append([InlineKeyboardButton(name, url=link)])
+@Client.on_message(filters.command("setsuffix") & filters.private)
+async def set_suffix(client,message):
 
-        buttons.append([
-            InlineKeyboardButton(
-                "I've Joined",
-                url=f"https://t.me/{BOT_USERNAME}?start=true"
-            )
-        ])
+    if len(message.command)<2:
+        return await message.reply_text("Usage:\n/setsuffix TEXT")
 
-        await temp.delete()
+    user_suffix[message.from_user.id]=" ".join(message.command[1:])
 
-        await message.reply_photo(
-            photo=FSUB_PIC,
-            caption="Join required channels to use the bot.",
-            reply_markup=InlineKeyboardMarkup(buttons)
-        )
+    await message.reply_text("Suffix enabled")
 
-    except Exception as e:
+# -------------------------------------------------------------
+# CLEAR PREFIX + SUFFIX
+# -------------------------------------------------------------
 
-        await temp.edit(f"Error: {e}")
+@Client.on_message(filters.command("clear") & filters.private)
+async def clear_all(client,message):
 
+    uid = message.from_user.id
 
-# ------------------------------------------------
-# CLEAR AUTO RENAME
-# ------------------------------------------------
+    if uid in user_prefix:
+        user_prefix.pop(uid)
 
-@Client.on_message(filters.private & filters.command("clear"))
-@check_ban
-@check_fsub
-async def clear_all_command(client, message):
+    if uid in user_suffix:
+        user_suffix.pop(uid)
 
-    user_id = message.from_user.id
+    await message.reply_text("✅ Prefix and Suffix cleared")
 
-    await rexbots.col.update_one(
-        {"_id": user_id},
-        {"$unset": {"format_template": ""}}
-    )
+# -------------------------------------------------------------
+# BATCH FILE DETECTION
+# -------------------------------------------------------------
 
-    await message.reply_text(
-        "✅ **Auto Rename Disabled**\n\n"
-        "Use `/autorename` to enable again."
-    )
+@Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
+async def rename_files(client,message):
 
+    uid = message.from_user.id
 
-# ------------------------------------------------
-# AUTO RENAME TEMPLATE
-# ------------------------------------------------
-
-@Client.on_message(filters.private & filters.command("autorename"))
-@check_ban
-@check_fsub
-async def auto_rename_command(client, message):
-
-    user_id = message.from_user.id
-
-    parts = message.text.split(maxsplit=1)
-
-    if len(parts) < 2:
-
+    if len(user_file_list[uid]) >= MAX_FILES:
         return await message.reply_text(
-            "**Usage Example**\n\n"
-            "`/autorename {filename} S{season}E{episode} {quality}`\n\n"
-            "`/autorename {filename} {quality}`"
+            "❌ Maximum 30 files allowed per batch.\nPlease wait until current task finishes."
         )
 
-    template = parts[1].strip()
+    user_file_list[uid].append(message)
 
-    await rexbots.set_format_template(user_id, template)
+    if uid in user_batch_task:
+        return
 
-    await message.reply_text(
-        f"✅ **Template Saved**\n\n"
-        f"`{template}`\n\n"
-        "Now send files to rename."
-    )
+    user_batch_task[uid] = True
 
+    await asyncio.sleep(3)
 
-# ------------------------------------------------
-# SET MEDIA TYPE
-# ------------------------------------------------
+    files = user_file_list[uid]
 
-@Client.on_message(filters.private & filters.command("setmedia"))
-@check_ban
-@check_fsub
-async def set_media_command(client, message):
-
-    keyboard = InlineKeyboardMarkup([
-        [InlineKeyboardButton("📄 Document", callback_data="setmedia_document")],
-        [InlineKeyboardButton("🎥 Video", callback_data="setmedia_video")]
-    ])
+    total_files=len(files)
 
     await message.reply_text(
-        "Select preferred media type:",
-        reply_markup=keyboard
+        f"📂 {total_files} files detected\n\nSend /renamestart to begin renaming"
     )
 
+# -------------------------------------------------------------
+# START RENAME COMMAND
+# -------------------------------------------------------------
 
-# ------------------------------------------------
-# HANDLE MEDIA SELECTION
-# ------------------------------------------------
+@Client.on_message(filters.command("renamestart") & filters.private)
+async def start_rename(client,message):
 
-@Client.on_callback_query(filters.regex("^setmedia_"))
-async def handle_media_selection(client, callback_query: CallbackQuery):
+    uid = message.from_user.id
 
-    user_id = callback_query.from_user.id
-    media_type = callback_query.data.split("_", 1)[1]
+    files = user_file_list.get(uid,[])
 
-    await rexbots.set_media_preference(user_id, media_type)
+    if not files:
+        return await message.reply_text("❌ No files found")
 
-    await callback_query.answer("Saved")
+    await message.reply_text("🚀 Rename process started...")
 
-    await callback_query.message.edit_text(
-        f"✅ Media preference set to **{media_type}**"
+    for msg in files:
+        await process_file(client,msg)
+
+    await message.reply_text("✅ Your task finished")
+
+    user_file_list[uid].clear()
+
+    user_batch_task.pop(uid,None)
+
+# -------------------------------------------------------------
+# PROCESS SINGLE FILE
+# -------------------------------------------------------------
+
+async def process_file(client,message):
+
+    uid=message.from_user.id
+
+    media=message.document or message.video or message.audio
+
+    original=remove_tags(media.file_name)
+
+    season,episode=extract_season_episode(original)
+    quality=extract_quality(original)
+    bit=extract_bit(original)
+    extra=extract_extra(original)
+
+    title=clean_title(original)
+
+    _,ext=os.path.splitext(original)
+
+    name_parts=[title]
+
+    if season and episode:
+        name_parts.append(f"S{season}E{episode}")
+
+    if extra:
+        name_parts.append(extra)
+
+    if quality:
+        name_parts.append(quality)
+
+    if bit:
+        name_parts.append(bit)
+
+    new_name=" ".join(name_parts)
+
+    if uid in user_prefix:
+        new_name=f"{user_prefix[uid]} {new_name}"
+
+    if uid in user_suffix:
+        new_name=f"{new_name} {user_suffix[uid]}"
+
+    new_name=re.sub(r"\s+"," ",new_name).strip()+ext
+
+    os.makedirs("downloads",exist_ok=True)
+
+    path=os.path.join("downloads",new_name)
+
+    msg=await message.reply_text("⬇️ Downloading...")
+
+    path=await client.download_media(
+        message,
+        file_name=path,
+        progress=progress_for_pyrogram,
+        progress_args=("Downloading",msg,time.time())
     )
+
+    duration=get_duration(path)
+
+    caption_tpl=await rexbots.get_caption(message.chat.id)
+
+    caption=caption_tpl.format(
+        filename=new_name,
+        filesize=humanbytes(media.file_size),
+        duration=duration
+    ) if caption_tpl else new_name
+
+    await msg.edit("⬆️ Uploading...")
+
+    thumb=user_thumb.get(uid,None)
+
+    while True:
+
+        try:
+
+            await client.send_document(
+                chat_id=message.chat.id,
+                document=path,
+                caption=caption,
+                thumb=thumb,
+                progress=progress_for_pyrogram,
+                progress_args=("Uploading",msg,time.time())
+            )
+
+            break
+
+        except FloodWait as e:
+
+            await asyncio.sleep(e.value)
+
+    await msg.delete()
+
+    if os.path.exists(path):
+        os.remove(path)
