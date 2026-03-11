@@ -214,7 +214,7 @@ async def not_joined(client: Client, message: Message):
 # CLEAR AUTO RENAME
 # ------------------------------------------------
 
-@Client.on_message(filters.private & filters.command("clearall"))
+@Client.on_message(filters.private & filters.command("clear"))
 @check_ban
 @check_fsub
 async def clear_all_command(client, message):
