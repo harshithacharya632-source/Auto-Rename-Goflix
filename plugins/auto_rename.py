@@ -69,7 +69,6 @@ def clean_title(name):
 
     base = remove_tags(base)
 
-    # Remove SxxExx from title to prevent duplication
     base = re.sub(r"S\d{1,2}E\d{1,3}", "", base, flags=re.I)
 
     base = re.sub(r"(2160p|1440p|1080p|720p|480p|360p)","",base,flags=re.I)
@@ -242,10 +241,17 @@ async def process_file(client,message):
 
     _,ext=os.path.splitext(original)
 
-    name_parts=[title]
+    # FIX: place SxxExx after series name
+    words = title.split(" ")
 
-    if season and episode:
-        name_parts.append(f"S{season}E{episode}")
+    if season and episode and len(words) > 1:
+        new_title = f"{words[0]} S{season}E{episode} {' '.join(words[1:])}"
+    elif season and episode:
+        new_title = f"{title} S{season}E{episode}"
+    else:
+        new_title = title
+
+    name_parts=[new_title]
 
     if extra:
         name_parts.append(extra)
