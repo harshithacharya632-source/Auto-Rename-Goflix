@@ -69,7 +69,8 @@ def clean_title(name):
 
     base = remove_tags(base)
 
-    # ❌ Removed SxxExx removal so episode name stays correct
+    # Remove SxxExx from title to prevent duplication
+    base = re.sub(r"S\d{1,2}E\d{1,3}", "", base, flags=re.I)
 
     base = re.sub(r"(2160p|1440p|1080p|720p|480p|360p)","",base,flags=re.I)
     base = re.sub(r"(10bit|8bit)","",base,flags=re.I)
