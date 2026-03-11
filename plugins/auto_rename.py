@@ -26,6 +26,7 @@ user_thumb = {}
 
 user_file_list = defaultdict(list)
 detect_message = {}
+detect_task = {}
 
 MAX_FILES = 30
 
@@ -165,8 +166,32 @@ async def clear_all(client,message):
     await message.reply_text("✅ Prefix and Suffix cleared")
 
 # -------------------------------------------------------------
-# FILE DETECTION (FIXED)
+# FILE DETECTION (SMART SINGLE MESSAGE)
 # -------------------------------------------------------------
+
+async def send_detect_message(uid):
+
+    await asyncio.sleep(2)
+
+    files = user_file_list.get(uid, [])
+
+    total_files = len(files)
+
+    if total_files == 0:
+        return
+
+    text = f"📂 {total_files} files detected\n\nSend /renamestart to begin renaming"
+
+    if uid in detect_message:
+        try:
+            await detect_message[uid].edit_text(text)
+        except:
+            msg = await files[-1].reply_text(text)
+            detect_message[uid] = msg
+    else:
+        msg = await files[-1].reply_text(text)
+        detect_message[uid] = msg
+
 
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
 async def rename_files(client,message):
@@ -178,22 +203,13 @@ async def rename_files(client,message):
 
     user_file_list[uid].append(message)
 
-    total_files=len(user_file_list[uid])
+    if uid in detect_task:
+        detect_task[uid].cancel()
 
-    text=f"📂 {total_files} files detected\n\nSend /renamestart to begin renaming"
-
-    if uid in detect_message:
-        try:
-            await detect_message[uid].edit_text(text)
-        except:
-            detect_message.pop(uid,None)
-
-    else:
-        msg=await message.reply_text(text)
-        detect_message[uid]=msg
+    detect_task[uid] = asyncio.create_task(send_detect_message(uid))
 
 # -------------------------------------------------------------
-# START RENAME
+# START RENAME COMMAND
 # -------------------------------------------------------------
 
 @Client.on_message(filters.command("renamestart") & filters.private)
@@ -217,6 +233,9 @@ async def start_rename(client,message):
 
     if uid in detect_message:
         detect_message.pop(uid)
+
+    if uid in detect_task:
+        detect_task.pop(uid)
 
 # -------------------------------------------------------------
 # PROCESS FILE
