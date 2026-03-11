@@ -38,6 +38,33 @@ def generate_random_alphanumeric():
 @Client.on_callback_query()
 async def cb_handler(client, query: CallbackQuery):
     data = query.data
+    # ----------------------------------------
+# START RENAME BUTTON
+# ----------------------------------------
+
+if data == "start_rename":
+
+    from plugins.rename import user_file_list, user_batch_task, process_file
+
+    uid = query.from_user.id
+
+    files = user_file_list.get(uid, [])
+
+    if not files:
+        return await query.answer("No files found", show_alert=True)
+
+    await query.message.edit_text("🚀 Rename process started...")
+
+    for msg in files:
+        await process_file(client, msg)
+
+    await query.message.reply_text("✅ Your task finished")
+
+    user_file_list[uid].clear()
+    user_batch_task.pop(uid, None)
+
+    return
+    #####OOOOOOOOO
     user_id = query.from_user.id
 
     try:
