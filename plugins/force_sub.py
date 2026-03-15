@@ -82,4 +82,3 @@ async def checksub(client, query):
             "❌ You still haven't joined the channel!",
             show_alert=True
         )
-```
