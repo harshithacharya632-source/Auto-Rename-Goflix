@@ -26,6 +26,7 @@ user_thumb = {}
 
 user_file_list = defaultdict(list)
 user_batch_task = {}
+user_cancel_task = {}
 
 MAX_FILES = 30
 
@@ -121,7 +122,7 @@ async def save_thumb(client,message):
 
     user_thumb[uid] = path
 
-    await message.reply_text("Thumbnail saved successfully")
+    await message.reply_text("✅ Thumbnail saved successfully")
 
 # -------------------------------------------------------------
 # PREFIX / SUFFIX
@@ -135,7 +136,7 @@ async def set_prefix(client,message):
 
     user_prefix[message.from_user.id]=" ".join(message.command[1:])
 
-    await message.reply_text("Prefix enabled")
+    await message.reply_text("✅ Prefix enabled")
 
 @Client.on_message(filters.command("setsuffix") & filters.private)
 async def set_suffix(client,message):
@@ -145,7 +146,7 @@ async def set_suffix(client,message):
 
     user_suffix[message.from_user.id]=" ".join(message.command[1:])
 
-    await message.reply_text("Suffix enabled")
+    await message.reply_text("✅ Suffix enabled")
 
 # -------------------------------------------------------------
 # CLEAR PREFIX + SUFFIX
@@ -163,6 +164,23 @@ async def clear_all(client,message):
         user_suffix.pop(uid)
 
     await message.reply_text("✅ Prefix and Suffix cleared")
+
+@Client.on_message(filters.command("clearlist") & filters.private)
+async def clear_list(client, message):
+
+    uid = message.from_user.id
+
+    user_cancel_task[uid] = True
+
+    if uid in user_file_list:
+        user_file_list.pop(uid)
+
+    if uid in user_batch_task:
+        user_batch_task.pop(uid)
+
+    await message.reply_text(
+        "🗑 Old file list cleared\n\nSend new files to start again."
+    )
 
 # -------------------------------------------------------------
 # BATCH FILE DETECTION
