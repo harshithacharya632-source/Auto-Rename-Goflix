@@ -37,6 +37,7 @@ QUALITY_PATTERNS = ["2160p","1440p","1080p","720p","480p","360p"]
 
 def remove_tags(name):
     name = re.sub(r"t\.me/\S+", "", name)
+    name = re.sub(r"@\S+", "", name)   # remove @tags only from file
     return name.strip()
 
 def extract_season_episode(name):
