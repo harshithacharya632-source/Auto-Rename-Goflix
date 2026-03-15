@@ -37,8 +37,16 @@ MAX_FILES = 30
 QUALITY_PATTERNS = ["2160p","1440p","1080p","720p","480p","360p"]
 
 def remove_tags(name):
-    name = re.sub(r"t\.me/\S+", "", name)
-    name = re.sub(r"@\S+", "", name)   # remove @tags only from file
+
+    # remove telegram links
+    name = re.sub(r"t\.me/\S+", "", name, flags=re.I)
+
+    # remove @channel tags anywhere
+    name = re.sub(r"(^|\s)@\w+", "", name)
+
+    # remove leftover brackets
+    name = re.sub(r"[\[\]\(\)]", "", name)
+
     return name.strip()
 
 def extract_season_episode(name):
