@@ -57,8 +57,11 @@ QUALITY_PATTERNS = ["2160p","1440p","1080p","720p","480p","360p"]
 def remove_tags(name):
 
     name = re.sub(r"t\.me/\S+", "", name, flags=re.I)
+
+    # remove @channel tag only
     name = re.sub(r"@\w+", "", name)
-    name = re.sub(r"^[_\-\.]+", "", name)
+
+    name = re.sub(r"^[_\-\. ]+", "", name)
 
     return name.strip()
 
@@ -101,12 +104,7 @@ def clean_title(name):
 
     base=remove_tags(base)
 
-    base=re.sub(r"S\d+E\d+","",base,flags=re.I)
-    base=re.sub(r"(2160p|1440p|1080p|720p|480p|360p)","",base,flags=re.I)
-    base=re.sub(r"(10bit|8bit)","",base,flags=re.I)
-
-    base=re.sub(r"(WEBRip|HDRip|BluRay|x264|x265|HEVC|PSA|AAC|2CH)","",base,flags=re.I)
-
+    # only replace separators
     base=base.replace("."," ")
     base=base.replace("_"," ")
 
@@ -322,9 +320,6 @@ async def process_file(client,message):
     _,ext=os.path.splitext(original)
 
     name_parts=[title]
-
-    if season and episode:
-        name_parts.append(f"S{season}E{episode}")
 
     if extra:
         name_parts.append(extra)
