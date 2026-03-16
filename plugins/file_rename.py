@@ -56,12 +56,14 @@ QUALITY_PATTERNS = ["2160p","1440p","1080p","720p","480p","360p"]
 
 def remove_tags(name):
 
-    name = re.sub(r"t\.me/\S+","",name,flags=re.I)
+    # remove telegram links
+    name = re.sub(r"t\.me/\S+", "", name, flags=re.I)
 
-    # remove ALL @tags anywhere
-    name = re.sub(r"@\S+","",name)
+    # remove @channel tag only
+    name = re.sub(r"@\w+", "", name)
 
-    name = re.sub(r"[\[\]\(\)]","",name)
+    # remove leftover underscores at start
+    name = re.sub(r"^[_\-\.]+", "", name)
 
     return name.strip()
 
