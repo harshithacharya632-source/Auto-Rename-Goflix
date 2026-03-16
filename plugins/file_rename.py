@@ -1,6 +1,7 @@
 import os
 import re
 import time
+import json
 import asyncio
 import logging
 import subprocess
@@ -17,18 +18,35 @@ logging.basicConfig(level=logging.INFO)
 logger = logging.getLogger(__name__)
 
 # -------------------------------------------------------------
-# USER DATA
+# USER DATA (PERSISTENT STORAGE)
 # -------------------------------------------------------------
 
-user_prefix = {}
-user_suffix = {}
-user_thumb = {}
+DATA_FILE = "user_settings.json"
+
+def load_data():
+    if os.path.exists(DATA_FILE):
+        with open(DATA_FILE,"r") as f:
+            return json.load(f)
+    return {}
+
+def save_data(data):
+    with open(DATA_FILE,"w") as f:
+        json.dump(data,f)
+
+user_settings = load_data()
+
+def get_user(uid):
+    uid=str(uid)
+    if uid not in user_settings:
+        user_settings[uid]={"prefix":"","suffix":"","thumb":""}
+    return user_settings[uid]
 
 user_file_list = defaultdict(list)
 user_batch_task = {}
 user_cancel_task = {}
 
 MAX_FILES = 30
+MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024
 
 # -------------------------------------------------------------
 # DETECTION
@@ -38,16 +56,15 @@ QUALITY_PATTERNS = ["2160p","1440p","1080p","720p","480p","360p"]
 
 def remove_tags(name):
 
-    # remove telegram links
-    name = re.sub(r"t\.me/\S+", "", name, flags=re.I)
+    name = re.sub(r"t\.me/\S+","",name,flags=re.I)
 
-    # remove @channel tags anywhere
-    name = re.sub(r"(^|\s)@\w+", "", name)
+    # remove ALL @tags anywhere
+    name = re.sub(r"@\S+","",name)
 
-    # remove leftover brackets
-    name = re.sub(r"[\[\]\(\)]", "", name)
+    name = re.sub(r"[\[\]\(\)]","",name)
 
     return name.strip()
+
 
 def extract_season_episode(name):
     m = re.search(r"S(\d{1,2})E(\d{1,3})", name, re.I)
@@ -55,38 +72,46 @@ def extract_season_episode(name):
         return m.group(1).zfill(2), m.group(2).zfill(2)
     return None, None
 
+
 def extract_quality(name):
     for q in QUALITY_PATTERNS:
-        if re.search(q, name, re.I):
+        if re.search(q,name,re.I):
             return q
     return ""
 
+
 def extract_bit(name):
-    m = re.search(r"(10bit|8bit)", name, re.I)
+    m=re.search(r"(10bit|8bit)",name,re.I)
     return m.group(1) if m else ""
 
+
 def extract_extra(name):
-    patterns = ["WEBRip","HDRip","BluRay","x264","x265","HEVC","PSA","AAC","2CH"]
+
+    patterns=["WEBRip","HDRip","BluRay","x264","x265","HEVC","PSA","AAC","2CH"]
+
     found=[]
+
     for p in patterns:
         if re.search(p,name,re.I):
             found.append(p)
+
     return " ".join(found)
+
 
 def clean_title(name):
 
-    base,_ = os.path.splitext(name)
+    base,_=os.path.splitext(name)
 
-    base = remove_tags(base)
+    base=remove_tags(base)
 
-    base = re.sub(r"S\d+E\d+","",base,flags=re.I)
-    base = re.sub(r"(2160p|1440p|1080p|720p|480p|360p)","",base,flags=re.I)
-    base = re.sub(r"(10bit|8bit)","",base,flags=re.I)
+    base=re.sub(r"S\d+E\d+","",base,flags=re.I)
+    base=re.sub(r"(2160p|1440p|1080p|720p|480p|360p)","",base,flags=re.I)
+    base=re.sub(r"(10bit|8bit)","",base,flags=re.I)
 
-    base = re.sub(r"(WEBRip|HDRip|BluRay|x264|x265|HEVC|PSA|AAC|2CH)","",base,flags=re.I)
+    base=re.sub(r"(WEBRip|HDRip|BluRay|x264|x265|HEVC|PSA|AAC|2CH)","",base,flags=re.I)
 
-    base = base.replace("."," ")
-    base = base.replace("_"," ")
+    base=base.replace("."," ")
+    base=base.replace("_"," ")
 
     return re.sub(r"\s+"," ",base).strip()
 
@@ -95,7 +120,9 @@ def clean_title(name):
 # -------------------------------------------------------------
 
 def get_duration(path):
+
     try:
+
         cmd=[
         "ffprobe",
         "-v","error",
@@ -111,6 +138,7 @@ def get_duration(path):
         return convert(int(seconds))
 
     except:
+
         return ""
 
 # -------------------------------------------------------------
@@ -120,15 +148,17 @@ def get_duration(path):
 @Client.on_message(filters.photo & filters.private)
 async def save_thumb(client,message):
 
-    uid = message.from_user.id
+    uid=message.from_user.id
 
     os.makedirs("thumbs",exist_ok=True)
 
-    path = f"thumbs/{uid}.jpg"
+    path=f"thumbs/{uid}.jpg"
 
     await message.download(path)
 
-    user_thumb[uid] = path
+    user=get_user(uid)
+    user["thumb"]=path
+    save_data(user_settings)
 
     await message.reply_text("✅ Thumbnail saved successfully")
 
@@ -142,9 +172,16 @@ async def set_prefix(client,message):
     if len(message.command)<2:
         return await message.reply_text("Usage:\n/setprefix TEXT")
 
-    user_prefix[message.from_user.id]=" ".join(message.command[1:])
+    uid=message.from_user.id
+
+    user=get_user(uid)
+
+    user["prefix"]=" ".join(message.command[1:])
+
+    save_data(user_settings)
 
     await message.reply_text("✅ Prefix enabled")
+
 
 @Client.on_message(filters.command("setsuffix") & filters.private)
 async def set_suffix(client,message):
@@ -152,7 +189,13 @@ async def set_suffix(client,message):
     if len(message.command)<2:
         return await message.reply_text("Usage:\n/setsuffix TEXT")
 
-    user_suffix[message.from_user.id]=" ".join(message.command[1:])
+    uid=message.from_user.id
+
+    user=get_user(uid)
+
+    user["suffix"]=" ".join(message.command[1:])
+
+    save_data(user_settings)
 
     await message.reply_text("✅ Suffix enabled")
 
@@ -163,22 +206,24 @@ async def set_suffix(client,message):
 @Client.on_message(filters.command("clear") & filters.private)
 async def clear_all(client,message):
 
-    uid = message.from_user.id
+    uid=message.from_user.id
 
-    if uid in user_prefix:
-        user_prefix.pop(uid)
+    user=get_user(uid)
 
-    if uid in user_suffix:
-        user_suffix.pop(uid)
+    user["prefix"]=""
+    user["suffix"]=""
+
+    save_data(user_settings)
 
     await message.reply_text("✅ Prefix and Suffix cleared")
 
+
 @Client.on_message(filters.command("clearlist") & filters.private)
-async def clear_list(client, message):
+async def clear_list(client,message):
 
-    uid = message.from_user.id
+    uid=message.from_user.id
 
-    user_cancel_task[uid] = True
+    user_cancel_task[uid]=True
 
     if uid in user_file_list:
         user_file_list.pop(uid)
@@ -187,7 +232,7 @@ async def clear_list(client, message):
         user_batch_task.pop(uid)
 
     await message.reply_text(
-        "🗑 Old file list cleared\n\nSend new files to start again."
+        "🗑 Old file list cleared\n\nRenaming stopped."
     )
 
 # -------------------------------------------------------------
@@ -197,9 +242,15 @@ async def clear_list(client, message):
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
 async def rename_files(client,message):
 
-    uid = message.from_user.id
+    uid=message.from_user.id
 
-    if len(user_file_list[uid]) >= MAX_FILES:
+    media=message.document or message.video or message.audio
+
+    # skip >2GB files
+    if media.file_size > MAX_FILE_SIZE:
+        return await message.reply_text("⚠️ 2GB+ files not supported. Skipped.")
+
+    if len(user_file_list[uid])>=MAX_FILES:
         return await message.reply_text(
             "❌ Maximum 30 files allowed per batch.\nPlease wait until current task finishes."
         )
@@ -209,11 +260,11 @@ async def rename_files(client,message):
     if uid in user_batch_task:
         return
 
-    user_batch_task[uid] = True
+    user_batch_task[uid]=True
 
     await asyncio.sleep(3)
 
-    files = user_file_list[uid]
+    files=user_file_list[uid]
 
     total_files=len(files)
 
@@ -228,16 +279,23 @@ async def rename_files(client,message):
 @Client.on_message(filters.command("renamestart") & filters.private)
 async def start_rename(client,message):
 
-    uid = message.from_user.id
+    uid=message.from_user.id
 
-    files = user_file_list.get(uid,[])
+    files=user_file_list.get(uid,[])
 
     if not files:
         return await message.reply_text("❌ No files found")
 
+    user_cancel_task[uid]=False
+
     await message.reply_text("🚀 Rename process started...")
 
     for msg in files:
+
+        if user_cancel_task.get(uid):
+            await message.reply_text("⛔ Task stopped.")
+            break
+
         await process_file(client,msg)
 
     await message.reply_text("✅ Your task finished")
@@ -283,11 +341,13 @@ async def process_file(client,message):
 
     new_name=" ".join(name_parts)
 
-    if uid in user_prefix:
-        new_name=f"{user_prefix[uid]} {new_name}"
+    user=get_user(uid)
 
-    if uid in user_suffix:
-        new_name=f"{new_name} {user_suffix[uid]}"
+    if user["prefix"]:
+        new_name=f'{user["prefix"]} {new_name}'
+
+    if user["suffix"]:
+        new_name=f'{new_name} {user["suffix"]}'
 
     new_name=re.sub(r"\s+"," ",new_name).strip()+ext
 
@@ -316,7 +376,7 @@ async def process_file(client,message):
 
     await msg.edit("⬆️ Uploading...")
 
-    thumb=user_thumb.get(uid,None)
+    thumb=user.get("thumb")
 
     while True:
 
