@@ -47,7 +47,7 @@ detect_task = {}
 rename_cancel = {}
 
 MAX_FILES = 30
-MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024  # 2GB
+MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024
 
 # -------------------------------------------------------------
 # DETECTION
@@ -57,13 +57,8 @@ QUALITY_PATTERNS = ["2160p","1440p","1080p","720p","480p","360p"]
 
 def remove_tags(name):
 
-    # remove telegram links
     name = re.sub(r"t\.me/\S+", "", name, flags=re.I)
-
-    # remove @channel tag only
     name = re.sub(r"@\w+", "", name)
-
-    # remove leftover underscores at start
     name = re.sub(r"^[_\-\.]+", "", name)
 
     return name.strip()
@@ -97,18 +92,13 @@ def extract_extra(name):
     return " ".join(found)
 
 
+# ---------------- FIXED FUNCTION ----------------
+
 def clean_title(name):
 
     base,_ = os.path.splitext(name)
 
     base = remove_tags(base)
-
-    base = re.sub(r"S\d{1,2}E\d{1,3}", "", base, flags=re.I)
-
-    base = re.sub(r"(2160p|1440p|1080p|720p|480p|360p)","",base,flags=re.I)
-    base = re.sub(r"(10bit|8bit)","",base,flags=re.I)
-
-    base = re.sub(r"(WEBRip|HDRip|BluRay|x264|x265|HEVC|PSA|AAC|2CH|DUAL AUDIO|JAP|ENG)","",base,flags=re.I)
 
     base = base.replace("."," ")
     base = base.replace("_"," ")
@@ -228,7 +218,7 @@ async def clear_list(client,message):
     await message.reply_text("🗑 File list cleared and renaming stopped.")
 
 # -------------------------------------------------------------
-# FILE DETECTION (SMART SINGLE MESSAGE)
+# FILE DETECTION
 # -------------------------------------------------------------
 
 async def send_detect_message(uid):
