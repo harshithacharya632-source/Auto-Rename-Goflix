@@ -56,13 +56,8 @@ QUALITY_PATTERNS = ["2160p","1440p","1080p","720p","480p","360p"]
 
 def remove_tags(name):
 
-    # remove telegram links
     name = re.sub(r"t\.me/\S+", "", name, flags=re.I)
-
-    # remove @channel tag only
     name = re.sub(r"@\w+", "", name)
-
-    # remove leftover underscores at start
     name = re.sub(r"^[_\-\.]+", "", name)
 
     return name.strip()
@@ -248,7 +243,6 @@ async def rename_files(client,message):
 
     media=message.document or message.video or message.audio
 
-    # skip >2GB files
     if media.file_size > MAX_FILE_SIZE:
         return await message.reply_text("⚠️ 2GB+ files not supported. Skipped.")
 
@@ -378,7 +372,13 @@ async def process_file(client,message):
 
     await msg.edit("⬆️ Uploading...")
 
+    user=get_user(uid)
     thumb=user.get("thumb")
+
+    if thumb and os.path.exists(thumb):
+        thumb_file=thumb
+    else:
+        thumb_file=None
 
     while True:
 
@@ -388,7 +388,7 @@ async def process_file(client,message):
                 chat_id=message.chat.id,
                 document=path,
                 caption=caption,
-                thumb=thumb,
+                thumb=thumb_file,
                 progress=progress_for_pyrogram,
                 progress_args=("Uploading",msg,time.time())
             )
