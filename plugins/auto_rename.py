@@ -47,60 +47,6 @@ MAX_FILES = 30
 MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024  # 2GB
 
 # -------------------------------------------------------------
-# FILENAME CLEANING & METADATA
-# -------------------------------------------------------------
-QUALITY_PATTERNS = ["2160p", "1440p", "1080p", "720p", "480p", "360p"]
-
-def remove_tags(name: str) -> str:
-    if not name:
-        return ""
-    # Remove t.me links and @mentions more reliably
-    name = re.sub(r'(https?://)?t\.me/\S+', '', name, flags=re.I)
-    name = re.sub(r'@\w+(?:[\._]\w+)*', '', name)  # @user @channel @channel.name etc.
-    # Clean leading/trailing junk
-    name = re.sub(r'^[_\-\.\s]+', '', name)
-    name = re.sub(r'[_\-\.\s]+$', '', name)
-    return name.strip()
-
-def extract_season_episode(name: str):
-    m = re.search(r"S(\d{1,2})E(\d{1,4})", name, re.I)
-    if m:
-        return m.group(1).zfill(2), m.group(2).zfill(3)
-    return None, None
-
-def extract_quality(name: str) -> str:
-    for q in QUALITY_PATTERNS:
-        if re.search(q, name, re.I):
-            return q
-    return ""
-
-def extract_bit(name: str) -> str:
-    m = re.search(r"(10bit|8bit)", name, re.I)
-    return m.group(1) if m else ""
-
-def extract_extra(name: str) -> str:
-    patterns = ["WEBRip", "HDRip", "BluRay", "x264", "x265", "HEVC", "PSA", "AAC", "2CH"]
-    found = [p for p in patterns if re.search(p, name, re.I)]
-    return " ".join(found)
-
-def clean_title(name: str) -> str:
-    if not name:
-        return "file"
-
-    base, _ = os.path.splitext(name)
-    base = remove_tags(base)
-
-    # Remove season/episode pattern to prevent duplication
-    base = re.sub(r'\bS\d{1,2}E\d{1,4}\b', '', base, flags=re.I)
-    base = re.sub(r'\b\d{1,2}[xX]\d{1,4}\b', '', base, flags=re.I)  # also 01x05 etc.
-
-    # Normalize separators
-    base = base.replace('.', ' ').replace('_', ' ').replace('-', ' ')
-    base = re.sub(r'\s+', ' ', base).strip()
-
-    return base
-
-# -------------------------------------------------------------
 # DURATION
 # -------------------------------------------------------------
 def get_duration(path: str) -> str:
@@ -198,20 +144,15 @@ async def send_detect_message(uid):
 async def rename_files(client, message: Message):
     uid = message.from_user.id
     media = message.document or message.video or message.audio
-
     if media.file_size > MAX_FILE_SIZE:
         await message.reply_text("⚠️ Files over 2GB are not supported.")
         return
-
     if len(user_file_list[uid]) >= MAX_FILES:
         await message.reply_text("❌ Maximum 30 files per batch.")
         return
-
     user_file_list[uid].append(message)
-
     if uid in detect_task:
         detect_task[uid].cancel()
-
     detect_task[uid] = asyncio.create_task(send_detect_message(uid))
 
 # -------------------------------------------------------------
@@ -221,69 +162,52 @@ async def rename_files(client, message: Message):
 async def start_rename(client, message: Message):
     uid = message.from_user.id
     files = user_file_list.get(uid, [])
-
     if not files:
         await message.reply_text("❌ No files to rename. Send some first.")
         return
-
     rename_cancel[uid] = False
     await message.reply_text("🚀 Renaming started...")
-
     for msg in files:
         if rename_cancel.get(uid, False):
             await message.reply_text("⛔ Renaming stopped.")
             break
         await process_file(client, msg)
-
     await message.reply_text("✅ Renaming finished")
     user_file_list[uid].clear()
     detect_message.pop(uid, None)
     detect_task.pop(uid, None)
 
 # -------------------------------------------------------------
-# PROCESS SINGLE FILE
+# PROCESS SINGLE FILE  ←  FIXED: ONLY REMOVE @TAG + ADD PREFIX/SUFFIX
 # -------------------------------------------------------------
 async def process_file(client, message: Message):
     uid = message.from_user.id
     media = message.document or message.video or message.audio
 
-    original_name = media.file_name or f"file_{int(time.time())}"
+    original_name = media.file_name
+    if not original_name:
+        original_name = f"file_{int(time.time())}.mkv"  # fallback
 
-    # Clean base name (without season/episode part)
-    clean_base = clean_title(original_name)
-    _, ext = os.path.splitext(original_name)
+    # Only remove @channel / @username tags and t.me links
+    cleaned_name = re.sub(r'(https?://)?t\.me/\S+', '', original_name, flags=re.I)
+    cleaned_name = re.sub(r'@\w+(?:[._-]\w+)*\s*', '', cleaned_name)
+    cleaned_name = re.sub(r'\s{2,}', ' ', cleaned_name).strip()
 
-    # Extract metadata from ORIGINAL name
-    season, episode = extract_season_episode(original_name)
-    quality = extract_quality(original_name)
-    bit = extract_bit(original_name)
-    extra = extract_extra(original_name)
-
-    # Build final name
-    name_parts = [clean_base]
-    if season and episode:
-        name_parts.append(f"S{season}E{episode}")
-    if extra:
-        name_parts.append(extra)
-    if quality:
-        name_parts.append(quality)
-    if bit:
-        name_parts.append(bit)
-
-    new_name = " ".join(filter(None, name_parts))
-    new_name = re.sub(r'\s+', ' ', new_name).strip()
-
+    # Apply prefix & suffix if set
     user = get_user(uid)
-    if user.get("prefix"):
-        new_name = f"{user['prefix']} {new_name}"
-    if user.get("suffix"):
-        new_name = f"{new_name} {user['suffix']}"
+    final_name = cleaned_name
 
-    new_name = re.sub(r'\s+', ' ', new_name).strip() + ext
+    if user.get("prefix"):
+        final_name = f"{user['prefix']} {final_name}"
+
+    if user.get("suffix"):
+        final_name = f"{final_name} {user['suffix']}"
+
+    final_name = re.sub(r'\s{2,}', ' ', final_name).strip()
 
     # Download + Upload
     os.makedirs("downloads", exist_ok=True)
-    path = os.path.join("downloads", new_name)
+    path = os.path.join("downloads", final_name)
 
     status_msg = await message.reply_text("⬇️ Downloading...")
 
@@ -299,10 +223,10 @@ async def process_file(client, message: Message):
 
         caption_tpl = await rexbots.get_caption(message.chat.id)
         caption = caption_tpl.format(
-            filename=new_name,
+            filename=final_name,
             filesize=humanbytes(media.file_size),
             duration=duration
-        ) if caption_tpl else new_name
+        ) if caption_tpl else final_name
 
         await status_msg.edit_text("⬆️ Uploading...")
 
@@ -323,16 +247,19 @@ async def process_file(client, message: Message):
             except FloodWait as e:
                 await asyncio.sleep(e.value)
             except Exception as e:
-                logger.warning(f"Upload retry failed: {e}")
+                logger.warning(f"Upload failed: {e}")
                 break
 
     except Exception as e:
-        logger.error(f"File processing failed: {e}")
-        await status_msg.edit_text(f"❌ Error: {str(e)[:180]}")
+        logger.error(f"Processing failed for {final_name}: {e}")
+        await status_msg.edit_text(f"❌ Error: {str(e)[:150]}")
 
     finally:
         if status_msg:
-            await status_msg.delete()
+            try:
+                await status_msg.delete()
+            except:
+                pass
         if os.path.exists(path):
             try:
                 os.remove(path)
