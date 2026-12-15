@@ -24,10 +24,10 @@ class Config(object):
     START_PIC   = os.environ.get("START_PIC", "https://ibb.co/0RQMzgyB")
     LEADERBOARD_PIC = os.environ.get("LEADERBOARD_PIC", "https://ibb.co/0RQMzgyB")
     OWNER_ID = int(os.environ.get("OWNER_ID", ""))
-    SUPPORT_CHAT = int(os.environ.get("SUPPORT_CHAT", "-1002871570975"))
-    LOG_CHANNEL = int(os.environ.get("LOG_CHANNEL", "-1003059886878"))
+    SUPPORT_CHAT = int(os.environ.get("SUPPORT_CHAT", "-1002954653440"))
+    LOG_CHANNEL = int(os.environ.get("LOG_CHANNEL", "-1005630222920"))
     FSUB_PIC = os.environ.get("FSUB_PIC", "")
-    BOT_USERNAME = os.environ.get("BOT_USERNAME", "@AutorenameGoflixBot")
+    BOT_USERNAME = os.environ.get("BOT_USERNAME", "@Autorename_goflixx_bot")
     LEADERBOARD_DELETE_TIMER = 30
     # wes response configuration     
     WEBHOOK = bool(os.environ.get("WEBHOOK", "True"))
