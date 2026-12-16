@@ -1,5 +1,6 @@
 import os
 import time
+import inspect
 import pyromod.listen
 from datetime import datetime, timedelta
 from pytz import timezone
@@ -15,7 +16,7 @@ from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
 # 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
 # 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
 # --
-pyrogram.utils.MIN_CHANNEL_ID = -1002964099736
+pyrogram.utils.MIN_CHANNEL_ID = -1007852516352   # accepts new channel IDs (-1003...) for dump channels
 # ----------------------------------------
 # 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
 # 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
@@ -29,6 +30,10 @@ PORT = Config.PORT
 # --
 class Bot(Client):
     def __init__(self):
+        extra = {}
+        # newer Pyrogram forks limit parallel transfers to 1 by default, raise it
+        if "max_concurrent_transmissions" in inspect.signature(Client.__init__).parameters:
+            extra["max_concurrent_transmissions"] = Config.MAX_CONCURRENT_TRANSMISSIONS
         super().__init__(
             name="rexbots",
             api_id=Config.API_ID,
@@ -36,7 +41,8 @@ class Bot(Client):
             bot_token=Config.BOT_TOKEN,
             workers=200,
             plugins={"root": "plugins"},
-            sleep_threshold=15,
+            sleep_threshold=180,   # FloodWait up to 3 min is handled automatically
+            **extra,
         )
         self.start_time = time.time()
         self.premium_client = None
