@@ -41,12 +41,16 @@ def make_bar(percent):
 # TASK
 # -------------------------------------------------------------
 class Task:
-    def __init__(self, tid, user_id, user_name, chat_id, message, name):
+    def __init__(self, tid, user_id, user_name, chat_id, message, name, msg_id=None):
         self.id = tid
         self.user_id = user_id
         self.user_name = user_name
         self.chat_id = chat_id
-        self.message = message
+        self.message = message         # None for a task restored after a restart (re-fetched when it starts)
+        self.msg_id = msg_id if msg_id is not None else getattr(message, "id", None)
+        self.key = f"{chat_id}:{self.msg_id}"      # stable id, used in MongoDB and in the work folder name
+        self.restored = False
+        self.user_cancelled = False    # True only when the USER stopped it (not a restart)
         self.name = name
         self.state = "queued"          # queued | running | done | failed | cancelled
         self.stage = "Queued"          # Queued | Download | Metadata | Upload
@@ -88,6 +92,8 @@ class Task:
         self.update(self.done + n)
 
     def cancel(self):
+        """Only user actions call this (/clearlist, /allclear, Cancel button)."""
+        self.user_cancelled = True
         if self.aio_task and not self.aio_task.done():
             self.aio_task.cancel()
 
@@ -122,6 +128,7 @@ class TaskManager:
         self._usem = {}
         self._gsem = None
         self._ids = itertools.count(1)
+        self.shutting_down = False      # set by Bot.stop(): errors during shutdown are not real failures
 
     def configure(self, parallel, global_limit):
         self.parallel = max(1, int(parallel))
@@ -133,6 +140,13 @@ class TaskManager:
         t = Task(next(self._ids), user_id, user_name, chat_id, message, name)
         self.users.setdefault(user_id, {})[t.id] = t
         self.stats.setdefault(user_id, Counter())["total"] += 1
+        return t
+
+    def restore(self, user_id, user_name, chat_id, msg_id, name):
+        """Re-create a task that was queued before a restart. Does not touch the batch counters."""
+        t = Task(next(self._ids), user_id, user_name, chat_id, None, name, msg_id=msg_id)
+        t.restored = True
+        self.users.setdefault(user_id, {})[t.id] = t
         return t
 
     def active(self, user_id):
