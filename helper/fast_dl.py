@@ -1,6 +1,8 @@
 import asyncio
+import json
 import logging
 import os
+import time
 
 from pyrogram.errors import FloodWait
 from pyrogram.file_id import FileId
@@ -23,12 +25,54 @@ def _write_at(fd, data, pos):
         pos += n
 
 
+# -------------------------------------------------------------
+# RESUME STATE  ("<file>.parts" next to the partial file)
+# -------------------------------------------------------------
+def _sidecar(path):
+    return path + ".parts"
+
+
+def _load_state(path, size):
+    """(finished_block_starts, complete) from the sidecar. Anything unclear = start from zero."""
+    try:
+        with open(_sidecar(path), "r", encoding="utf-8") as f:
+            st = json.load(f)
+        if st.get("size") != size or st.get("chunk") != CHUNK or st.get("block") != BLOCK:
+            return set(), False
+        if not os.path.isfile(path):
+            return set(), False
+        if st.get("complete"):
+            # metadata may have rewritten the file since, so its size can differ: do not compare
+            return set(), os.path.getsize(path) > 0
+        if os.path.getsize(path) != size:
+            return set(), False
+        return {int(x) for x in st.get("done", [])}, False
+    except (OSError, ValueError, TypeError):
+        return set(), False
+
+
+def _save_state(path, size, done_blocks, complete=False):
+    tmp = _sidecar(path) + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as f:
+            json.dump({"size": size, "chunk": CHUNK, "block": BLOCK,
+                       "complete": complete, "done": sorted(done_blocks)}, f)
+        os.replace(tmp, _sidecar(path))
+    except OSError as e:
+        logger.warning(f"could not write resume state: {e!r}")
+
+
 async def fast_download(client, media, path, on_bytes, workers=8):
     """
     Downloads one Telegram file with several get_file streams running at once.
     The file is split into 4 MB blocks, workers pull blocks from a queue and write
     each chunk straight to its offset. FloodWait and network errors retry only the
     part of the block that is still missing.
+
+    Resumable: finished blocks are recorded in "<path>.parts". If the bot restarts, the
+    next call with the same path fetches only the blocks that are missing, and a download
+    that was already complete is not repeated.
+
     on_bytes(n) is called for every chunk, memory only.
     Raises on any failure so the caller can fall back to the normal download.
     """
@@ -39,15 +83,43 @@ async def fast_download(client, media, path, on_bytes, workers=8):
 
     total_chunks = -(-size // CHUNK)
     os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "wb") as f:
-        f.truncate(size)
+
+    done_blocks, complete = _load_state(path, size)
+    if complete:
+        logger.info(f"download already complete, skipping: {os.path.basename(path)}")
+        on_bytes(size)
+        return path
+
+    def block_bytes(start):
+        count = min(BLOCK, total_chunks - start)
+        return min((start + count) * CHUNK, size) - start * CHUNK
+
+    if done_blocks:
+        logger.info(f"resuming download {os.path.basename(path)}: "
+                    f"{len(done_blocks)}/{-(-total_chunks // BLOCK)} blocks already on disk")
+    else:
+        with open(path, "wb") as f:
+            f.truncate(size)
+        _save_state(path, size, done_blocks)
 
     fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0))
     blocks = asyncio.Queue()
     for start in range(0, total_chunks, BLOCK):
-        blocks.put_nowait((start, min(BLOCK, total_chunks - start)))
+        if start not in done_blocks:
+            blocks.put_nowait((start, min(BLOCK, total_chunks - start)))
 
-    got = 0
+    got = sum(block_bytes(s) for s in done_blocks)
+    if got:
+        on_bytes(got)
+
+    last_save = 0.0
+
+    def checkpoint(force=False):
+        nonlocal last_save
+        now = time.monotonic()
+        if force or now - last_save >= 1.0:
+            last_save = now
+            _save_state(path, size, done_blocks)
 
     async def fetch_block(start, count):
         nonlocal got
@@ -71,6 +143,8 @@ async def fast_download(client, media, path, on_bytes, workers=8):
                     raise
                 logger.warning(f"Block {start} error ({e!r}), retry {errors}/5")
                 await asyncio.sleep(min(2 * errors, 10))
+        done_blocks.add(start)
+        checkpoint()
 
     async def worker():
         while True:
@@ -88,10 +162,12 @@ async def fast_download(client, media, path, on_bytes, workers=8):
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
+        checkpoint(force=True)          # keep every finished block for the next try
         raise
     finally:
         os.close(fd)
 
     if got != size:
         raise IOError(f"incomplete download {got}/{size}")
+    _save_state(path, size, done_blocks, complete=True)
     return path
