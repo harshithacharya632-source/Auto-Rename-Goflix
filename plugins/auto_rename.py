@@ -6,6 +6,7 @@ import re
 import shutil
 import time
 from collections import Counter, defaultdict
+from datetime import datetime, timezone
 from html import escape
 
 import pyrogram
@@ -174,6 +175,18 @@ async def get_thumb(client, uid):
     except Exception as e:
         logger.warning(f"thumbnail unavailable: {e!r}")
         return None
+
+
+async def count_rename(uid):
+    """Adds one finished file to the user's total (used by /leaderboard)."""
+    try:
+        await rexbots.ensure_user_exists(uid)
+        await rexbots.col.update_one(
+            {"_id": int(uid)},
+            {"$inc": {"rename_count": 1}, "$set": {"rename_timestamp": datetime.now(timezone.utc)}},
+        )
+    except Exception as e:                  # a counting problem must never fail the rename
+        logger.warning(f"could not count rename for {uid}: {e!r}")
 
 
 def build_panel(uid):
@@ -503,6 +516,7 @@ async def run_task(client, task):
                     if err:
                         await dump_failed(dump_id, err)
             outcome = "done"
+            await count_rename(uid)
 
     except asyncio.CancelledError:
         # cancel() is only called by user actions; anything else is the bot shutting down
