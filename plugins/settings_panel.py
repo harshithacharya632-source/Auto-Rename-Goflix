@@ -12,13 +12,12 @@ from pyrogram.types import InlineKeyboardButton as Btn, InlineKeyboardMarkup as 
 from helper.database import rexbots
 from helper.dump import get_dump, del_dump, connect_dump
 from helper.settings import (
-    MAX_WORDS, add_words, clear_words, db_set_field, del_word, get_settings, save_settings,
+    MAX_WORDS, PENDING, add_words, clear_words, db_set_field, del_word, get_settings, reset_user, save_settings,
 )
 
 logger = logging.getLogger(__name__)
 HTML = ParseMode.HTML
 
-PENDING = {}            # uid -> {"kind", "chat_id", "msg_id", "ts"}  (waiting for the user's next text)
 PENDING_TTL = 180
 
 ASK = {
@@ -438,6 +437,16 @@ async def st_buttons(client, query):
         elif data == "st:cancel":
             p = PENDING.pop(uid, None)
             text, kb = await render(p["kind"] if p else "main", client, uid, name)
+        elif data == "st:reset_ask":
+            text = ("⚠️ <b>Reset all my settings?</b>\n\nThis deletes your prefix, suffix, remove words, upload type, "
+                    "caption, thumbnail and dump channel, and puts metadata back to the default.\n\n"
+                    "<b>This cannot be undone.</b>")
+            kb = Kb([[Btn("✅ Yes, reset", callback_data="st:reset_yes"), Btn("Cancel", callback_data="st:close")]])
+        elif data == "st:reset_yes":
+            await reset_user(uid)
+            PENDING.pop(uid, None)
+            note = "✅ All settings reset"
+            text, kb = await main_panel(uid, name)
         elif data == "st:type":
             s = await get_settings(uid)
             new = "document" if s["upload_type"] == "media" else "media"
