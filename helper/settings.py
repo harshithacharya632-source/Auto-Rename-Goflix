@@ -6,6 +6,7 @@ logger = logging.getLogger(__name__)
 
 DEFAULTS = {"prefix": "", "suffix": "", "remove_words": [], "upload_type": "document"}
 MAX_WORDS = 50
+PENDING = {}            # uid -> waiting for the user's next text (settings panel input)
 
 
 def _col():
@@ -76,3 +77,15 @@ async def db_set_field(uid, field, value, username=None):
         res = await rexbots.col.update_one({"_id": uid}, {"$set": {field: value}})
         if res.matched_count == 0:
             raise RuntimeError("user record missing")
+
+
+async def reset_user(uid):
+    """Fresh start: removes every saved setting of the user (raises if MongoDB refuses)."""
+    uid = int(uid)
+    await _col().delete_one({"_id": uid})
+    await rexbots.col.update_one(
+        {"_id": uid},
+        {"$set": {"file_id": None, "caption": None, "metadata": True},
+         "$unset": {k: "" for k in ("dump_channel", "title", "author", "artist", "audio",
+                                    "subtitle", "video", "encoded_by", "custom_tag")}},
+    )
