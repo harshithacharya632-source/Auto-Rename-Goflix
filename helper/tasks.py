@@ -59,6 +59,8 @@ class Task:
         self._b = 0
         self.aio_task = None
         self.error = ""
+        self.created = time.time()
+        self.silent = False            # True after /allclear: no summary message
 
     def start(self):
         self.state = "running"
@@ -180,7 +182,10 @@ def render_panel(mgr, user_id, max_queue):
         return "<b>✅ No active tasks</b>", []
 
     now = time.time()
-    parts = [f"<b>Tasks: {len(active)}/{max_queue}</b>"]
+    if max_queue:
+        parts = [f"<b>Tasks: {len(active)}/{max_queue}</b>"]
+    else:                                   # unlimited queue: running / total waiting
+        parts = [f"<b>Tasks: {len(running)}/{len(active)}</b>"]
     if queued:
         parts[0] += f"   ⏳ Queued: {queued}"
 
