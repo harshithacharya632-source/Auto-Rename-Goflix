@@ -16,6 +16,10 @@ class Config(object):
  
     # other configs
     ADMIN_URL = "https://t.me/Goflix_AdminBot"
+    # ---- your links: change them here and every button uses them ----
+    UPDATES_URL   = os.environ.get("UPDATES_URL", "https://t.me/trendi_Backup")
+    SUPPORT_URL   = os.environ.get("SUPPORT_URL", "https://t.me/Goflix_AdminBot")
+    DEVELOPER_URL = os.environ.get("DEVELOPER_URL", "https://t.me/Goflix_AdminBot")
     FORCE_SUB = os.environ.get("FORCE_SUB", "trendi_Backup").replace("@", "")
     # DUMP_CHANNEL = int(os.environ.get("DUMP_CHANNEL", "-1003605145954"))
     DUMP = False
@@ -68,11 +72,11 @@ class Config(object):
 I also remove @tags and t.me links from the names automatically."""
 
     ABOUT_TXT = f"""<b><blockquote expandable>❍ <u>ᴍʏ ɴᴀᴍᴇ</u> : <b><i>ᴀᴜᴛᴏ ʀᴇɴᴀᴍᴇ</i></b>
-❍ ᴅᴇᴠᴇʟᴏᴩᴇʀ : <a href="https://t.me/Goflix_AdminBot">ᴄʟɪᴄᴋ ʜᴇʀᴇ</a>
+❍ ᴅᴇᴠᴇʟᴏᴩᴇʀ : <a href="{DEVELOPER_URL}">ᴄʟɪᴄᴋ ʜᴇʀᴇ</a>
 ❍ ʟᴀɴɢᴜᴀɢᴇ : <a href="https://www.python.org/">ᴄʟɪᴄᴋ ʜᴇʀᴇ</a>
 ❍ ᴅᴀᴛᴀʙᴀꜱᴇ : <a href="https://www.mongodb.com/">ᴄʟɪᴄᴋ ʜᴇʀᴇ</a>
-❍ ʜᴏꜱᴛᴇᴅ ᴏɴ : <a href="https://t.me/trendi_Backup">ᴄʟɪᴄᴋ ʜᴇʀᴇ</a>
-❍ ᴍᴀɪɴ ᴄʜᴀɴɴᴇʟ : <a href="https://t.me/trendi_Backup">ᴄʟɪᴄᴋ ʜᴇʀᴇ</a>
+❍ ʜᴏꜱᴛᴇᴅ ᴏɴ : <a href="{UPDATES_URL}">ᴄʟɪᴄᴋ ʜᴇʀᴇ</a>
+❍ ᴍᴀɪɴ ᴄʜᴀɴɴᴇʟ : <a href="{UPDATES_URL}">ᴄʟɪᴄᴋ ʜᴇʀᴇ</a>
 
 ➻ ᴄʟɪᴄᴋ ᴏɴ ᴛʜᴇ ʙᴜᴛᴛᴏɴs ɢɪᴠᴇɴ ʙᴇʟᴏᴡ ғᴏʀ ɢᴇᴛᴛɪɴɢ ʙᴀsɪᴄ ʜᴇʟᴩ ᴀɴᴅ ɪɴғᴏ ᴀʙᴏᴜᴛ ᴍᴇ.</blockquote></b>"""
 
