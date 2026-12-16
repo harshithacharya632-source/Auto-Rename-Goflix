@@ -57,6 +57,7 @@ class Task:
         self.engine = ""
         self.meta_status = ""          # result of the metadata step, shown in the panel
         self.meta_time = 0.0           # how long the metadata step took
+        self.meta_size = 0             # size of the file the metadata was written to
         self.meta_engine = ""          # FFmpeg or mkvpropedit
         self.done = 0
         self.total = 0
@@ -197,8 +198,15 @@ def render_meta(t):
     if not t.meta_engine:                   # off / skipped: there was no progress to show
         return f"Metadata: {t.meta_status}\n"
     took = "<1s" if t.meta_time < 1 else fmt_time(t.meta_time)
-    bar = f"{make_bar(100)} 100.00%\n" if t.meta_status.startswith("✅") else ""
-    return f"Metadata: {t.meta_status} in {took} ({escape(t.meta_engine)})\n{bar}"
+    if not t.meta_status.startswith("✅"):
+        return f"Metadata: {t.meta_status} in {took} ({escape(t.meta_engine)})\n"
+    lines = [f"\n<b>Metadata: {t.meta_status}</b>", f"{make_bar(100)} 100.00%"]
+    if t.meta_engine != "mkvpropedit":      # in-place edit copies nothing: no bytes or speed to show
+        speed = t.meta_size / max(t.meta_time, 0.1)
+        lines += [f"Processed: {fmt_size(t.meta_size)}", f"Size: {fmt_size(t.meta_size)}",
+                  f"Speed: {fmt_size(speed)}/s"]
+    lines += [f"Time: {took}", f"Engine: {escape(t.meta_engine)}"]
+    return "\n".join(lines) + "\n\n"
 
 
 def render_panel(mgr, user_id, max_queue):
