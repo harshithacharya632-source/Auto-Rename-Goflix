@@ -463,6 +463,7 @@ async def run_task(client, task):
                     task.update(size)
                 task.meta_status = "✅ Added" if added else "⚠️ Failed, file sent without it"
                 size = os.path.getsize(path)
+                task.meta_size = size
 
             # ---------- 3. CAPTION + THUMB ----------
             template = await rexbots.get_caption(uid)
