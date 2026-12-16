@@ -19,7 +19,7 @@ from pyrogram.types import (
 from config import Config
 from helper import task_store
 from helper.database import rexbots
-from helper.dump import get_dump
+from helper.dump import get_dumps, copy_to_dump
 from helper.fast_dl import fast_download
 from helper.media import (
     apply_metadata, build_caption, ffmpeg_version, load_meta, make_thumb, probe,
@@ -445,52 +445,63 @@ async def run_task(client, task):
             async def up_progress(current, total):
                 task.update(current)
 
-            # ---------- DUMP CHANNEL: if set, the file goes ONLY there, not to the bot PM ----------
-            target = task.chat_id
-            dump = await get_dump(rexbots, uid)
-
-            async def dump_failed(error):
+            # ---------- DUMP CHANNELS: if set, files go there, not to the bot PM ----------
+            async def dump_failed(dump_id, error):
                 await safe_send(client, task.chat_id,
-                                f"⚠️ Could not send <code>{escape(final_name)}</code> to your dump channel, "
-                                f"sending it here instead.\n<code>{escape(str(error)[:120])}</code>",
+                                f"⚠️ Could not send <code>{escape(final_name)}</code> to channel "
+                                f"<code>{dump_id}</code>\n<code>{escape(str(error)[:120])}</code>",
                                 parse_mode=ParseMode.HTML)
 
-            if dump:
+            targets = []
+            for dump_id in await get_dumps(rexbots, uid):
                 try:
-                    await client.get_chat(dump)         # also re-caches the channel after a restart
-                    target = dump
+                    await client.get_chat(dump_id)      # also re-caches the channel after a restart
+                    targets.append(dump_id)
                 except Exception as e:
-                    await dump_failed(e)
+                    await dump_failed(dump_id, e)
 
             common = dict(
                 caption=caption,
                 parse_mode=ParseMode.HTML if use_html else None,
                 thumb=thumb, progress=up_progress,
             )
-            sent = None
-            for _ in range(6):
+
+            async def upload(target):
+                for _ in range(6):
+                    try:
+                        task.update(0)
+                        if kind == "video":
+                            return await client.send_video(
+                                chat_id=target, video=path, duration=info["duration"], width=info["width"],
+                                height=info["height"], supports_streaming=True, **common)
+                        if kind == "audio":
+                            return await client.send_audio(
+                                chat_id=target, audio=path, duration=info["duration"], **common)
+                        return await client.send_document(chat_id=target, document=path, **common)
+                    except FloodWait as e:
+                        logger.warning(f"FloodWait {e.value}s on upload, sleeping")
+                        await asyncio.sleep(e.value + 1)
+                return None
+
+            # Upload once, to the first channel that accepts it. The bot PM is used only if none does.
+            sent, used = None, None
+            for target in targets:
                 try:
-                    task.update(0)
-                    if kind == "video":
-                        sent = await client.send_video(
-                            chat_id=target, video=path, duration=info["duration"], width=info["width"],
-                            height=info["height"], supports_streaming=True, **common)
-                    elif kind == "audio":
-                        sent = await client.send_audio(
-                            chat_id=target, audio=path, duration=info["duration"], **common)
-                    else:
-                        sent = await client.send_document(chat_id=target, document=path, **common)
+                    sent, used = await upload(target), target
                     break
-                except FloodWait as e:
-                    logger.warning(f"FloodWait {e.value}s on upload, sleeping")
-                    await asyncio.sleep(e.value + 1)
                 except (ChatWriteForbidden, ChatAdminRequired, ChannelPrivate, PeerIdInvalid) as e:
-                    if target == task.chat_id:
-                        raise
-                    await dump_failed(e)                # do not lose the file: send it to the PM
-                    target = task.chat_id
+                    await dump_failed(target, e)
+            if used is None:
+                sent = await upload(task.chat_id)
             if sent is None:
                 raise RuntimeError("Upload failed (FloodWait or cancelled by Telegram)")
+
+            # The other channels get a copy: no second upload, so it is fast.
+            if used is not None:
+                for dump_id in targets[targets.index(used) + 1:]:
+                    err = await copy_to_dump(client, sent, dump_id)
+                    if err:
+                        await dump_failed(dump_id, err)
             outcome = "done"
 
     except asyncio.CancelledError:
