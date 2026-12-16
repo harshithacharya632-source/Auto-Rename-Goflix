@@ -1,3 +1,4 @@
+import asyncio
 # ----------------------------------------
 # 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
 # 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
@@ -63,6 +64,7 @@ async def metadata(client, message):
 async def metadata_callback(client, query: CallbackQuery):
     user_id = query.from_user.id
     data = query.data
+    await query.answer()          # stops the loading circle on the button immediately
 
     if data == "on_metadata":
         await db.set_metadata(user_id, "On")
@@ -84,16 +86,11 @@ async def metadata_callback(client, query: CallbackQuery):
 # 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
 # 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
 # ----------------------------------------
-    # Fetch updated metadata after toggling
-    current = await db.get_metadata(user_id)
-    title = await db.get_title(user_id)
-    author = await db.get_author(user_id)
-    artist = await db.get_artist(user_id)
-    video = await db.get_video(user_id)
-    audio = await db.get_audio(user_id)
-    subtitle = await db.get_subtitle(user_id)
-    encoded_by = await db.get_encoded_by(user_id)
-    custom_tag = await db.get_custom_tag(user_id)
+    # Fetch updated metadata after toggling (all at once, so the button reacts quickly)
+    current, title, author, artist, video, audio, subtitle, encoded_by, custom_tag = await asyncio.gather(
+        db.get_metadata(user_id), db.get_title(user_id), db.get_author(user_id), db.get_artist(user_id),
+        db.get_video(user_id), db.get_audio(user_id), db.get_subtitle(user_id),
+        db.get_encoded_by(user_id), db.get_custom_tag(user_id))
 
     # Updated metadata message after toggle
     text = f"""
