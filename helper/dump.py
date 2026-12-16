@@ -1,46 +1,43 @@
-import asyncio
-import logging
+from html import escape
 
-from pyrogram.errors import FloodWait, PeerIdInvalid
+from pyrogram import Client, filters
 
-logger = logging.getLogger(__name__)
+from helper.database import rexbots
+from helper.dump import get_dump, del_dump, connect_dump
+
+USAGE = (
+    "<b>Usage:</b> <code>/setdump -1001234567890</code>\n\n"
+    "1. Add this bot to your channel as <b>admin</b> with permission to post.\n"
+    "2. Send the channel ID (or @username) with /setdump.\n\n"
+    "All your renamed files will also be copied to that channel.\n"
+    "/seedump to view, /deldump to remove."
+)
 
 
-async def get_dump(db, uid):
+@Client.on_message(filters.private & filters.command("setdump"))
+async def set_dump_cmd(client, message):
+    if len(message.command) < 2:
+        return await message.reply_text(USAGE)
+    ok, text = await connect_dump(client, rexbots, message.from_user.id, message.command[1])
+    await message.reply_text(text)
+
+
+@Client.on_message(filters.private & filters.command(["seedump", "dump"]))
+async def see_dump_cmd(client, message):
+    cid = await get_dump(rexbots, message.from_user.id)
+    if not cid:
+        return await message.reply_text("❌ No dump channel set.\n\n" + USAGE)
     try:
-        doc = await db.col.find_one({"_id": int(uid)}, {"dump_channel": 1})
-        return doc.get("dump_channel") if doc else None
-    except Exception as e:
-        logger.warning(f"get_dump failed for {uid}: {e!r}")
-        return None
+        chat = await client.get_chat(cid)
+        title = escape(chat.title or str(cid))
+    except Exception:
+        title = "unknown (check that I am still admin)"
+    await message.reply_text(f"📤 Dump channel: <b>{title}</b>\n<code>{cid}</code>")
 
 
-async def set_dump(db, uid, chat_id):
-    """False when the user has no database record yet (needs /start first)."""
-    res = await db.col.update_one({"_id": int(uid)}, {"$set": {"dump_channel": int(chat_id)}})
-    return res.matched_count > 0
-
-
-async def del_dump(db, uid):
-    await db.col.update_one({"_id": int(uid)}, {"$unset": {"dump_channel": ""}})
-
-
-async def copy_to_dump(client, sent, dump_id):
-    """
-    Copies the finished file to the user's dump channel (no re-upload, no forward tag).
-    Returns None on success, or a short error text.
-    """
-    for attempt in range(4):
-        try:
-            await sent.copy(chat_id=dump_id)
-            return None
-        except FloodWait as e:
-            await asyncio.sleep(e.value + 1)
-        except PeerIdInvalid:
-            try:
-                await client.get_chat(dump_id)      # re-cache the channel after a restart
-            except Exception as e:
-                return str(e)[:120]
-        except Exception as e:
-            return str(e)[:120]
-    return "FloodWait, try again later"
+@Client.on_message(filters.private & filters.command("deldump"))
+async def del_dump_cmd(client, message):
+    if not await get_dump(rexbots, message.from_user.id):
+        return await message.reply_text("❌ You have no dump channel set.")
+    await del_dump(rexbots, message.from_user.id)
+    await message.reply_text("🗑 Dump channel removed.")
