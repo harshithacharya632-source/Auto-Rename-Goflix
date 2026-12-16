@@ -23,7 +23,7 @@ from helper.database import rexbots
 from helper.dump import get_dumps, copy_to_dump
 from helper.fast_dl import fast_download
 from helper.media import (
-    apply_metadata, build_caption, ffmpeg_version, load_meta, make_thumb, probe,
+    apply_metadata, build_caption, load_meta, make_thumb, probe,
 )
 from helper.settings import PENDING, get_settings
 from helper.tasks import MANAGER, render_panel
@@ -448,8 +448,19 @@ async def run_task(client, task):
             elif not any(meta.values()):
                 task.meta_status = "ON, but all fields are empty"
             else:
-                task.set_stage("Metadata", size, f"FFmpeg v{await ffmpeg_version()}")
-                added = await apply_metadata(path, meta, task.update, info)
+                task.set_stage("Metadata", size, "FFmpeg")
+
+                def meta_engine(name):
+                    task.engine = task.meta_engine = name
+
+                def meta_progress(written, total=size):
+                    # output size can differ a bit from the input: hold at 99% until it really finished
+                    task.update(min(written, int(total * 0.99)))
+
+                added = await apply_metadata(path, meta, meta_progress, info, meta_engine)
+                task.meta_time = time.time() - task.stage_start
+                if added:
+                    task.update(size)
                 task.meta_status = "✅ Added" if added else "⚠️ Failed, file sent without it"
                 size = os.path.getsize(path)
 
