@@ -100,14 +100,14 @@ async def thumb_panel(uid, name):
 
 
 async def meta_panel(uid, name):
-    on = await meta_on(uid)
+    getters = (("Title", rexbots.get_title), ("Author", rexbots.get_author), ("Artist", rexbots.get_artist),
+               ("Video", rexbots.get_video), ("Audio", rexbots.get_audio), ("Subtitle", rexbots.get_subtitle),
+               ("Encoded By", rexbots.get_encoded_by), ("Custom Tag", rexbots.get_custom_tag))
+    # read everything at once instead of one by one
+    on, *found = await asyncio.gather(meta_on(uid), *(g(uid) for _, g in getters), return_exceptions=True)
     vals = []
-    for label, getter in (("Title", rexbots.get_title), ("Author", rexbots.get_author), ("Artist", rexbots.get_artist),
-                          ("Video", rexbots.get_video), ("Audio", rexbots.get_audio), ("Subtitle", rexbots.get_subtitle),
-                          ("Encoded By", rexbots.get_encoded_by), ("Custom Tag", rexbots.get_custom_tag)):
-        try:
-            v = await getter(uid)
-        except Exception:
+    for (label, _), v in zip(getters, found):
+        if isinstance(v, Exception):
             v = None
         vals.append(f"{label}: <code>{escape(short(v, 40)) if v else 'Not set'}</code>")
     text = (
