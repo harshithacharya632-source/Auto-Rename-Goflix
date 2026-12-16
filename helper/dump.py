@@ -8,23 +8,33 @@ from pyrogram.errors import FloodWait, PeerIdInvalid
 logger = logging.getLogger(__name__)
 
 
-async def get_dump(db, uid):
+MAX_DUMPS = 10
+
+
+async def get_dumps(db, uid):
+    """All dump channels of the user. An old single-channel value still works."""
     try:
         doc = await db.col.find_one({"_id": int(uid)}, {"dump_channel": 1})
-        return doc.get("dump_channel") if doc else None
+        value = doc.get("dump_channel") if doc else None
+        if not value:
+            return []
+        return list(value) if isinstance(value, list) else [value]
     except Exception as e:
-        logger.warning(f"get_dump failed for {uid}: {e!r}")
-        return None
+        logger.warning(f"get_dumps failed for {uid}: {e!r}")
+        return []
 
 
-async def set_dump(db, uid, chat_id):
+async def _save_dumps(db, uid, dumps):
     """False when the user has no database record yet (needs /start first)."""
-    res = await db.col.update_one({"_id": int(uid)}, {"$set": {"dump_channel": int(chat_id)}})
+    change = {"$set": {"dump_channel": dumps}} if dumps else {"$unset": {"dump_channel": ""}}
+    res = await db.col.update_one({"_id": int(uid)}, change)
     return res.matched_count > 0
 
 
-async def del_dump(db, uid):
-    await db.col.update_one({"_id": int(uid)}, {"$unset": {"dump_channel": ""}})
+async def del_dump(db, uid, chat_id=None):
+    """Removes one channel, or all of them when chat_id is None."""
+    dumps = [] if chat_id is None else [d for d in await get_dumps(db, uid) if int(d) != int(chat_id)]
+    await _save_dumps(db, uid, dumps)
 
 
 async def copy_to_dump(client, sent, dump_id):
@@ -65,7 +75,7 @@ async def connect_dump(client, db, uid, target):
 
     title = escape(chat.title or str(chat.id))
     try:        # a real test message proves the bot can post there
-        await client.send_message(chat.id, "✅ Dump channel connected. Your renamed files will be copied here.")
+        await client.send_message(chat.id, "✅ Dump channel connected. Your renamed files will be sent here.")
     except FloodWait as e:
         return False, f"⏳ Too many requests, try again in {e.value}s"
     except Exception as e:
@@ -73,12 +83,17 @@ async def connect_dump(client, db, uid, target):
                        f"\n\n<code>{escape(str(e)[:150])}</code>")
 
     try:
-        saved = await set_dump(db, uid, chat.id)
+        dumps = await get_dumps(db, uid)
+        if chat.id in dumps:
+            return True, f"ℹ️ Already added: <b>{title}</b>"
+        if len(dumps) >= MAX_DUMPS:
+            return False, f"❌ Maximum {MAX_DUMPS} dump channels. Remove one first."
+        saved = await _save_dumps(db, uid, dumps + [chat.id])
         if not saved:
             await db.ensure_user_exists(uid)
-            saved = await set_dump(db, uid, chat.id)
+            saved = await _save_dumps(db, uid, dumps + [chat.id])
     except Exception as e:
         return False, f"❌ Database error, could not save:\n<code>{escape(str(e)[:150])}</code>"
     if not saved:
         return False, "❌ Send /start first, then set the dump channel again."
-    return True, f"✅ Dump channel set: <b>{title}</b>\n<code>{chat.id}</code>"
+    return True, f"✅ Dump channel added: <b>{title}</b>\n<code>{chat.id}</code>"
