@@ -30,12 +30,12 @@ class Config(object):
     LEADERBOARD_DELETE_TIMER = 30
 
     # queue / speed settings
-    MAX_PARALLEL_TASKS = int(os.environ.get("MAX_PARALLEL_TASKS", "1"))      # tasks running at once per user
+    MAX_PARALLEL_TASKS = int(os.environ.get("MAX_PARALLEL_TASKS", "2"))      # tasks running at once per user
     MAX_QUEUE_FILES = int(os.environ.get("MAX_QUEUE_FILES", "0"))            # files per user queue, 0 = unlimited
     MAX_GLOBAL_TASKS = int(os.environ.get("MAX_GLOBAL_TASKS", "2"))          # tasks running at once for all users
-    DOWNLOAD_WORKERS = int(os.environ.get("DOWNLOAD_WORKERS", "4"))         # parallel streams per download
-    UPLOAD_WORKERS = int(os.environ.get("UPLOAD_WORKERS", "8"))             # parallel parts per upload
-    TRANSFER_CONNECTIONS = int(os.environ.get("TRANSFER_CONNECTIONS", "4"))  # connections to Telegram shared by all downloads and uploads
+    DOWNLOAD_WORKERS = int(os.environ.get("DOWNLOAD_WORKERS", "6"))         # parallel streams per download
+    UPLOAD_WORKERS = int(os.environ.get("UPLOAD_WORKERS", "12"))             # parallel parts per upload
+    TRANSFER_CONNECTIONS = int(os.environ.get("TRANSFER_CONNECTIONS", "6"))  # connections to Telegram shared by all downloads and uploads
     MAX_CONCURRENT_TRANSMISSIONS = int(os.environ.get("MAX_CONCURRENT_TRANSMISSIONS", "32"))
     # resume the queue after a restart / redeploy
     RESUME_TASKS = os.environ.get("RESUME_TASKS", "True").strip().lower() in ("1", "true", "yes", "on")
