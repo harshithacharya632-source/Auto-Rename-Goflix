@@ -55,6 +55,7 @@ class Task:
         self.state = "queued"          # queued | running | done | failed | cancelled
         self.stage = "Queued"          # Queued | Download | Metadata | Upload
         self.engine = ""
+        self.meta_status = ""          # result of the metadata step, shown in the panel
         self.done = 0
         self.total = 0
         self.speed = 0.0
@@ -217,6 +218,7 @@ def render_panel(mgr, user_id, max_queue):
             f"Elapsed: {elapsed}\n"
             f"Upload: Telegram\n"
             f"Engine: {escape(t.engine)}\n"
+            + (f"Metadata: {t.meta_status}\n" if t.meta_status else "") +
             f"User: {escape(t.user_name)} ({t.user_id})"
         )
     if not running:
