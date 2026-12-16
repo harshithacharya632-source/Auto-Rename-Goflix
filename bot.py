@@ -1,5 +1,11 @@
-import os
 import asyncio
+try:                                    # faster network loop on Linux VPS; the bot works without it
+    import uvloop
+    asyncio.set_event_loop_policy(uvloop.EventLoopPolicy())
+    asyncio.set_event_loop(asyncio.new_event_loop())    # newer Python (3.12+) needs a loop to exist before Pyrogram is imported
+except ImportError:
+    pass
+import os
 import time
 import inspect
 import pyromod.listen
@@ -11,6 +17,7 @@ from config import Config
 from aiohttp import web
 from route import web_server
 from helper.tasks import MANAGER
+from helper import fast_transfer
 from helper import task_store
 import pyrogram.utils
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BotCommand, BotCommandScopeChat
@@ -26,6 +33,12 @@ pyrogram.utils.MIN_CHANNEL_ID = -1007852516352   # accepts new channel IDs (-100
 # 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
 # --
 PORT = Config.PORT
+
+try:
+    import tgcrypto  # noqa: F401
+    print("TgCrypto: OK (fast encryption)")
+except ImportError:
+    print("WARNING: TgCrypto is missing. Transfers will be much slower. Run: pip install TgCrypto")
 
 USER_COMMANDS = [
     ("start", "Start the bot"),
@@ -111,8 +124,11 @@ class Bot(Client):
 # --
     async def start(self):
         await super().start()
+        fast_transfer.install(self)
+        self._warmup = asyncio.create_task(fast_transfer.prewarm(self))
         if self.premium_client:
             await self.premium_client.start()
+            fast_transfer.install(self.premium_client)
             print("Premium Client Started")
 
         me = await self.get_me()
