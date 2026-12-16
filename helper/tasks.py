@@ -56,6 +56,8 @@ class Task:
         self.stage = "Queued"          # Queued | Download | Metadata | Upload
         self.engine = ""
         self.meta_status = ""          # result of the metadata step, shown in the panel
+        self.meta_time = 0.0           # how long the metadata step took
+        self.meta_engine = ""          # FFmpeg or mkvpropedit
         self.done = 0
         self.total = 0
         self.speed = 0.0
@@ -188,6 +190,17 @@ MANAGER = TaskManager()
 # -------------------------------------------------------------
 # PANEL TEXT (HTML)
 # -------------------------------------------------------------
+def render_meta(t):
+    """Metadata lines shown under a task once the step is over (the live bar is the normal stage block)."""
+    if not t.meta_status or t.stage == "Metadata":
+        return ""
+    if not t.meta_engine:                   # off / skipped: there was no progress to show
+        return f"Metadata: {t.meta_status}\n"
+    took = "<1s" if t.meta_time < 1 else fmt_time(t.meta_time)
+    bar = f"{make_bar(100)} 100.00%\n" if t.meta_status.startswith("✅") else ""
+    return f"Metadata: {t.meta_status} in {took} ({escape(t.meta_engine)})\n{bar}"
+
+
 def render_panel(mgr, user_id, max_queue):
     active = mgr.active(user_id)
     running = [t for t in active if t.state == "running"]
@@ -218,7 +231,7 @@ def render_panel(mgr, user_id, max_queue):
             f"Elapsed: {elapsed}\n"
             f"Upload: Telegram\n"
             f"Engine: {escape(t.engine)}\n"
-            + (f"Metadata: {t.meta_status}\n" if t.meta_status else "") +
+            + render_meta(t) +
             f"User: {escape(t.user_name)} ({t.user_id})"
         )
     if not running:
