@@ -3,7 +3,9 @@ import json
 import logging
 import os
 import re
+import shutil
 from html import escape
+from xml.sax.saxutils import escape as xml_escape
 
 from helper.utils import humanbytes, convert
 
@@ -73,7 +75,7 @@ def _track_lang(stream):
 
 async def probe(path):
     info = {"ok": False, "duration": 0, "audio": [], "subtitle": [], "has_video": False, "width": 0, "height": 0,
-            "audio_count": 0, "subtitle_count": 0}
+            "audio_count": 0, "subtitle_count": 0, "video_count": 0}
     proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -109,6 +111,7 @@ async def probe(path):
             if lang:
                 subs.append(lang)
         elif kind == "video" and not (st.get("disposition") or {}).get("attached_pic"):
+            info["video_count"] += 1
             if not info["has_video"]:
                 info["width"] = int(st.get("width") or 0)
                 info["height"] = int(st.get("height") or 0)
@@ -197,12 +200,79 @@ async def load_meta(db, uid):
         return None
 
 
-async def apply_metadata(path, meta, on_bytes):
+async def _mkv_inplace(path, meta, info):
     """
-    Rewrites tags with -c copy into a temp file, then swaps it in.
-    on_bytes(total_written) is called while ffmpeg runs (memory only).
+    MKV only: edits the title, track names and tags INSIDE the existing file with mkvpropedit.
+    Nothing is copied, so it takes about a second whatever the file size (ffmpeg has to read and
+    write the whole file again). Returns True on success, False if it could not be done, and
+    then the caller falls back to ffmpeg.
+    """
+    if not info or not shutil.which("mkvpropedit"):
+        return False
+
+    cmd = ["mkvpropedit", path]
+    if meta.get("title"):
+        cmd += ["--edit", "info", "--set", f"title={meta['title']}"]
+    for key, letter, count in (("video", "v", info.get("video_count", 0)),
+                               ("audio", "a", info.get("audio_count", 0)),
+                               ("subtitle", "s", info.get("subtitle_count", 0))):
+        if meta.get(key):
+            for i in range(1, count + 1):
+                cmd += ["--edit", f"track:{letter}{i}", "--set", f"name={meta[key]}"]
+
+    tags = [(name, meta.get(key)) for name, key in (("AUTHOR", "author"), ("ARTIST", "artist"),
+                                                    ("ENCODED_BY", "encoded_by"), ("COMMENT", "custom_tag"))
+            if meta.get(key)]
+    tags_file = f"{path}.tags.xml"
+    if tags:
+        simple = "".join(f"<Simple><Name>{n}</Name><String>{xml_escape(str(v))}</String></Simple>"
+                         for n, v in tags)
+        with open(tags_file, "w", encoding="utf-8") as f:
+            f.write(f'<?xml version="1.0" encoding="UTF-8"?><Tags><Tag><Targets/>{simple}</Tag></Tags>')
+        cmd += ["--tags", f"global:{tags_file}"]
+
+    if len(cmd) == 2:
+        return True                         # nothing to change
+
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.PIPE)
+        out, err = await asyncio.wait_for(proc.communicate(), timeout=300)
+        if proc.returncode in (0, 1):       # 1 = finished with warnings
+            return True
+        logger.warning(f"mkvpropedit failed, using ffmpeg: {(out + err).decode('utf-8', 'ignore')[-300:]}")
+        return False
+    except asyncio.CancelledError:
+        if proc and proc.returncode is None:
+            proc.kill()
+        raise
+    except Exception as e:
+        logger.warning(f"mkvpropedit error, using ffmpeg: {e!r}")
+        if proc and proc.returncode is None:
+            proc.kill()
+        return False
+    finally:
+        if os.path.exists(tags_file):
+            try:
+                os.remove(tags_file)
+            except OSError:
+                pass
+
+
+async def apply_metadata(path, meta, on_bytes, info=None):
+    """
+    Writes the user's metadata into the file. MKV files are edited in place when possible
+    (instant); everything else is rewritten with ffmpeg -c copy into a temp file, then swapped in.
+    on_bytes(total_written) is called while it runs (memory only).
     Returns True on success. On failure the original file is kept untouched.
     """
+    if not any(meta.values()):
+        return True                         # every field is empty: nothing to write
+    if path.lower().endswith(".mkv") and await _mkv_inplace(path, meta, info):
+        on_bytes(os.path.getsize(path))
+        return True
+
     base, ext = os.path.splitext(path)
     tmp = f"{base}.meta{ext}"
     cmd = ["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-nostats",
