@@ -1,5 +1,4 @@
 import asyncio
-import json
 import logging
 import os
 import re
@@ -19,7 +18,10 @@ from config import Config
 from helper.database import rexbots
 from helper.dump import get_dump, copy_to_dump
 from helper.fast_dl import fast_download
-from helper.media import apply_metadata, build_caption, ffmpeg_version, load_meta, probe
+from helper.media import (
+    apply_metadata, build_caption, ffmpeg_version, load_meta, make_thumb, probe,
+)
+from helper.settings import get_settings
 from helper.tasks import MANAGER, render_panel
 
 logger = logging.getLogger(__name__)
@@ -38,69 +40,11 @@ MANAGER.configure(PARALLEL, GLOBAL_LIMIT)
 DOWNLOAD_DIR = os.path.abspath("downloads")
 THUMB_DIR = os.path.abspath("thumbs")
 
-# -------------------------------------------------------------
-# USER PREFIX / SUFFIX (persistent)
-# -------------------------------------------------------------
-DATA_FILE = "user_settings.json"
-
-
-def load_users():
-    if os.path.exists(DATA_FILE):
-        try:
-            with open(DATA_FILE, "r", encoding="utf-8") as f:
-                return json.load(f)
-        except Exception:
-            return {}
-    return {}
-
-
-def save_users():
-    with open(DATA_FILE, "w", encoding="utf-8") as f:
-        json.dump(user_data, f, indent=2, ensure_ascii=False)
-
-
-user_data = load_users()
-
-
-def get_user(uid):
-    uid = str(uid)
-    if uid not in user_data:
-        user_data[uid] = {"prefix": "", "suffix": "", "thumb": ""}
-    return user_data[uid]
-
-
 user_file_list = defaultdict(list)
 detect_message = {}
 detect_task = {}
 _thumb_cache = {}
 _thumb_locks = {}
-
-
-@Client.on_message(filters.command("setprefix") & filters.private)
-async def set_prefix(client, message: Message):
-    if len(message.command) < 2:
-        return await message.reply_text("Usage:\n/setprefix TEXT")
-    get_user(message.from_user.id)["prefix"] = " ".join(message.command[1:])
-    save_users()
-    await message.reply_text("✅ Prefix set")
-
-
-@Client.on_message(filters.command("setsuffix") & filters.private)
-async def set_suffix(client, message: Message):
-    if len(message.command) < 2:
-        return await message.reply_text("Usage:\n/setsuffix TEXT")
-    get_user(message.from_user.id)["suffix"] = " ".join(message.command[1:])
-    save_users()
-    await message.reply_text("✅ Suffix set")
-
-
-@Client.on_message(filters.command("clear") & filters.private)
-async def clear_all(client, message: Message):
-    user = get_user(message.from_user.id)
-    user["prefix"] = ""
-    user["suffix"] = ""
-    save_users()
-    await message.reply_text("✅ Prefix and suffix cleared")
 
 
 # -------------------------------------------------------------
@@ -117,7 +61,8 @@ async def safe_send(client, chat_id, text, **kw):
             return None
 
 
-def make_name(message, media, user):
+def make_name(message, media, s):
+    """s = user settings: prefix, suffix, remove_words."""
     original = media.file_name
     if not original:
         ext = ".mp4" if message.video else ".mp3" if message.audio else ""
@@ -127,15 +72,19 @@ def make_name(message, media, user):
     if not re.fullmatch(r"\.\w{1,6}", ext):
         stem, ext = original, ""
 
-    # only remove @tags and t.me links, keep the extension safe
+    # remove t.me links, @tags and the user's remove-words (extension stays safe)
     stem = re.sub(r"(https?://)?t\.me/\S+", "", stem, flags=re.I)
     stem = re.sub(r"@\w+(?:[._-]\w+)*\s*", "", stem)
-    stem = re.sub(r"\s{2,}", " ", stem).strip() or f"file_{message.id}"
+    for w in sorted(s.get("remove_words") or [], key=len, reverse=True):
+        stem = re.sub(re.escape(w), "", stem, flags=re.I)
+    stem = re.sub(r"\[\s*\]|\(\s*\)|\{\s*\}", "", stem)       # empty brackets left behind
+    stem = re.sub(r"([ ._-])\1+", r"\1", stem)                 # repeated separators
+    stem = re.sub(r"\s{2,}", " ", stem).strip(" ._-") or f"file_{message.id}"
 
-    if user.get("prefix"):
-        stem = f"{user['prefix']} {stem}"
-    if user.get("suffix"):
-        stem = f"{stem} {user['suffix']}"
+    if s.get("prefix"):
+        stem = f"{s['prefix']} {stem}"
+    if s.get("suffix"):
+        stem = f"{stem} {s['suffix']}"
     stem = re.sub(r"\s{2,}", " ", stem).replace("/", "_").strip()
 
     name = stem + ext
@@ -145,21 +94,35 @@ def make_name(message, media, user):
     return name
 
 
+def pick_kind(upload_type, info):
+    """document (default) or, when the user chose 'Send As Media', video / audio."""
+    if upload_type != "media" or not info["ok"]:
+        return "document"
+    if info["has_video"]:
+        return "video"
+    if info["audio"]:
+        return "audio"
+    return "document"
+
+
 async def get_thumb(client, uid):
-    """Thumbnail saved with the thumbnail plugin (file_id in DB), cached on disk."""
+    """Thumbnail saved in MongoDB (file_id), resized to a valid Telegram thumb and cached on disk."""
     try:
         fid = await rexbots.get_thumbnail(uid)
         if not fid:
             return None
-        path = os.path.join(THUMB_DIR, f"{uid}.jpg")
+        out = os.path.join(THUMB_DIR, f"{uid}.jpg")
         lock = _thumb_locks.setdefault(uid, asyncio.Lock())
         async with lock:
-            if _thumb_cache.get(uid) == fid and os.path.isfile(path):
-                return path
+            if _thumb_cache.get(uid) == fid and os.path.isfile(out):
+                return out
             os.makedirs(THUMB_DIR, exist_ok=True)
-            out = await client.download_media(fid, file_name=path)
+            raw = await client.download_media(fid, file_name=os.path.join(THUMB_DIR, f"{uid}_src.jpg"))
+            if not raw:
+                return None
+            ok = await make_thumb(raw, out)
             _thumb_cache[uid] = fid
-            return out or path
+            return out if ok else raw
     except Exception as e:
         logger.warning(f"thumbnail unavailable: {e!r}")
         return None
@@ -310,7 +273,8 @@ async def run_task(client, task):
     try:
         async with MANAGER.slot(uid):
             task.start()
-            final_name = make_name(msg, media, get_user(uid))
+            settings = await get_settings(uid)
+            final_name = make_name(msg, media, settings)
             task.name = final_name
             os.makedirs(work_dir, exist_ok=True)
             path = os.path.join(work_dir, final_name)
@@ -344,6 +308,7 @@ async def run_task(client, task):
             template = await rexbots.get_caption(uid)
             caption, use_html = build_caption(template, final_name, size, info)
             thumb = await get_thumb(client, uid)
+            kind = pick_kind(settings["upload_type"], info)
 
             # ---------- 4. UPLOAD ----------
             task.set_stage("Upload", size, pyro)
@@ -351,18 +316,23 @@ async def run_task(client, task):
             async def up_progress(current, total):
                 task.update(current)
 
+            common = dict(
+                chat_id=task.chat_id, caption=caption,
+                parse_mode=ParseMode.HTML if use_html else None,
+                thumb=thumb, progress=up_progress,
+            )
             sent = None
             for _ in range(6):
                 try:
                     task.update(0)
-                    sent = await client.send_document(
-                        chat_id=task.chat_id,
-                        document=path,
-                        caption=caption,
-                        parse_mode=ParseMode.HTML if use_html else None,
-                        thumb=thumb,
-                        progress=up_progress,
-                    )
+                    if kind == "video":
+                        sent = await client.send_video(
+                            video=path, duration=info["duration"], width=info["width"],
+                            height=info["height"], supports_streaming=True, **common)
+                    elif kind == "audio":
+                        sent = await client.send_audio(audio=path, duration=info["duration"], **common)
+                    else:
+                        sent = await client.send_document(document=path, **common)
                     break
                 except FloodWait as e:
                     logger.warning(f"FloodWait {e.value}s on upload, sleeping")
