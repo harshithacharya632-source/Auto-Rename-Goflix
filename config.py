@@ -35,6 +35,9 @@ class Config(object):
     MAX_GLOBAL_TASKS = int(os.environ.get("MAX_GLOBAL_TASKS", "6"))          # tasks running at once for all users
     DOWNLOAD_WORKERS = int(os.environ.get("DOWNLOAD_WORKERS", "8"))          # parallel streams per download
     MAX_CONCURRENT_TRANSMISSIONS = int(os.environ.get("MAX_CONCURRENT_TRANSMISSIONS", "32"))
+    # resume the queue after a restart / redeploy
+    RESUME_TASKS = os.environ.get("RESUME_TASKS", "True").strip().lower() in ("1", "true", "yes", "on")
+    MAX_RESUME_ATTEMPTS = int(os.environ.get("MAX_RESUME_ATTEMPTS", "5"))   # a task that was RUNNING during this many crashes is dropped
     # wes response configuration     
     WEBHOOK = bool(os.environ.get("WEBHOOK", "True"))
     
