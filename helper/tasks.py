@@ -198,15 +198,9 @@ def render_meta(t):
     if not t.meta_engine:                   # off / skipped: there was no progress to show
         return f"Metadata: {t.meta_status}\n"
     took = "<1s" if t.meta_time < 1 else fmt_time(t.meta_time)
-    if not t.meta_status.startswith("✅"):
-        return f"Metadata: {t.meta_status} in {took} ({escape(t.meta_engine)})\n"
-    lines = [f"\n<b>Metadata: {t.meta_status}</b>", f"{make_bar(100)} 100.00%"]
-    if t.meta_engine != "mkvpropedit":      # in-place edit copies nothing: no bytes or speed to show
-        speed = t.meta_size / max(t.meta_time, 0.1)
-        lines += [f"Processed: {fmt_size(t.meta_size)}", f"Size: {fmt_size(t.meta_size)}",
-                  f"Speed: {fmt_size(speed)}/s"]
-    lines += [f"Time: {took}", f"Engine: {escape(t.meta_engine)}"]
-    return "\n".join(lines) + "\n\n"
+    if t.meta_status.startswith("✅"):      # added fine: the live bar was enough, show nothing
+        return ""
+    return f"Metadata: {t.meta_status} in {took} ({escape(t.meta_engine)})\n"
 
 
 def render_panel(mgr, user_id, max_queue):
