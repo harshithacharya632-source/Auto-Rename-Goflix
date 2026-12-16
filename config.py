@@ -1,4 +1,3 @@
-
 import re, os, time
 id_pattern = re.compile(r'^.\d+$') 
 # ----------------------------------------
@@ -29,6 +28,13 @@ class Config(object):
     FSUB_PIC = os.environ.get("FSUB_PIC", "")
     BOT_USERNAME = os.environ.get("BOT_USERNAME", "@Autorename_goflixx_bot")
     LEADERBOARD_DELETE_TIMER = 30
+
+    # queue / speed settings
+    MAX_PARALLEL_TASKS = int(os.environ.get("MAX_PARALLEL_TASKS", "2"))      # tasks running at once per user
+    MAX_QUEUE_FILES = int(os.environ.get("MAX_QUEUE_FILES", "20"))           # files per user queue
+    MAX_GLOBAL_TASKS = int(os.environ.get("MAX_GLOBAL_TASKS", "6"))          # tasks running at once for all users
+    DOWNLOAD_WORKERS = int(os.environ.get("DOWNLOAD_WORKERS", "8"))          # parallel streams per download
+    MAX_CONCURRENT_TRANSMISSIONS = int(os.environ.get("MAX_CONCURRENT_TRANSMISSIONS", "32"))
     # wes response configuration     
     WEBHOOK = bool(os.environ.get("WEBHOOK", "True"))
     
@@ -65,18 +71,27 @@ class Config(object):
 
 ɴᴏᴛᴇ: ɪꜰ ɴᴏ ᴛʜᴜᴍʙɴᴀɪʟ ꜱᴀᴠᴇᴅ ɪɴ ʙᴏᴛ ᴛʜᴇɴ, ɪᴛ ᴡɪʟʟ ᴜꜱᴇ ᴛʜᴜᴍʙɴᴀɪʟ ᴏꜰ ᴛʜᴇ ᴏʀɪɢɪɴɪᴀʟ ꜰɪʟᴇ ᴛᴏ ꜱᴇᴛ ɪɴ ʀᴇɴᴀᴍᴇᴅ ꜰɪʟᴇ"""
 
-    CAPTION_TXT = """<b><u>» ᴛᴏ ꜱᴇᴛ ᴄᴜꜱᴛᴏᴍ ᴄᴀᴘᴛɪᴏɴ ᴀɴᴅ ᴍᴇᴅɪᴀ ᴛʏᴘᴇ</u></b>
-    
-<b>ᴠᴀʀɪᴀʙʟᴇꜱ :</b>         
-ꜱɪᴢᴇ: {ꜰɪʟᴇꜱɪᴢᴇ}
-ᴅᴜʀᴀᴛɪᴏɴ: {duration}
-ꜰɪʟᴇɴᴀᴍᴇ: {ꜰɪʟᴇɴᴀᴍᴇ}
+    CAPTION_TXT = """<b><u>» ᴛᴏ ꜱᴇᴛ ᴄᴜꜱᴛᴏᴍ ᴄᴀᴘᴛɪᴏɴ</u></b>
+
+<b>ᴠᴀʀɪᴀʙʟᴇꜱ :</b>
+<code>{filename}</code> - file name
+<code>{filesize}</code> - file size
+<code>{duration}</code> - duration
+<code>{audio}</code> - audio languages available
+<code>{subtitle}</code> - subtitle languages available
 
 ➲ /set_caption: ᴛᴏ ꜱᴇᴛ ᴀ ᴄᴜꜱᴛᴏᴍ ᴄᴀᴘᴛɪᴏɴ.
 ➲ /see_caption: ᴛᴏ ᴠɪᴇᴡ ʏᴏᴜʀ ᴄᴜꜱᴛᴏᴍ ᴄᴀᴘᴛɪᴏɴ.
 ➲ /del_caption: ᴛᴏ ᴅᴇʟᴇᴛᴇ ʏᴏᴜʀ ᴄᴜꜱᴛᴏᴍ ᴄᴀᴘᴛɪᴏɴ.
 
-» ꜰᴏʀ ᴇx:- /set_caption ꜰɪʟᴇ ɴᴀᴍᴇ: {ꜰɪʟᴇɴᴀᴍᴇ}"""
+» ꜰᴏʀ ᴇx:- <code>/set_caption 📕 {filename}
+
+📦 Size: {filesize}
+⏰ Duration: {duration}
+🔊 Audio: {audio}
+💬 Subtitle: {subtitle}</code>
+
+ɪꜰ ɴᴏ ᴄᴀᴘᴛɪᴏɴ ɪꜱ ꜱᴇᴛ, ᴀ ᴅᴇꜰᴀᴜʟᴛ ᴏɴᴇ ꜱʜᴏᴡɪɴɢ ꜱɪᴢᴇ, ᴀᴜᴅɪᴏ ᴀɴᴅ ꜱᴜʙᴛɪᴛʟᴇ ɪꜱ ᴜꜱᴇᴅ."""
 
     PROGRESS_BAR = """
     
@@ -119,4 +134,3 @@ class Config(object):
 
 
 # ----------------------------------------
-
