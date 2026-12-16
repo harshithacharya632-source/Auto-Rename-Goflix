@@ -43,16 +43,24 @@ class Config(object):
 
 » ɪ ᴀᴍ ᴀᴅᴠᴀɴᴄᴇᴅ ʀᴇɴᴀᴍᴇ ʙᴏᴛ! ᴡʜɪᴄʜ ᴄᴀɴ ᴀᴜᴛᴏʀᴇɴᴀᴍᴇ ʏᴏᴜʀ ғɪʟᴇs ᴡɪᴛʜ ᴄᴜsᴛᴏᴍ ᴄᴀᴘᴛɪᴏɴ ᴀɴᴅ ᴛʜᴜᴍʙɴᴀɪʟ ᴀɴᴅ ᴀʟsᴏ sᴇǫᴜᴇɴᴄᴇ ᴛʜᴇᴍ ᴘᴇʀғᴇᴄᴛʟʏ.I ᴀʟsᴏ ʜᴀᴠᴇ sᴇᴀsᴏɴ, ᴀᴜᴅɪᴏ, ǫᴜᴀʟɪᴛʏ, ᴇᴘɪsᴏᴅᴇ ᴇxᴛʀᴀᴄᴛɪᴏɴ sʏsᴛᴇᴍ ᴀɴᴅ ᴀʟsᴏ sᴜᴘᴘᴏʀᴛs ᴀᴅᴠᴀɴᴄᴇ ғᴇᴀᴛᴜʀᴇs.</b>"""
     
-    FILE_NAME_TXT = """<b>» <u>sᴇᴛᴜᴘ ᴀᴜᴛᴏ ʀᴇɴᴀᴍᴇ ғᴏʀᴍᴀᴛ</u></b>
+    # NOTE: this text goes through str.format(format_template=...), so it must not contain { or }
+    FILE_NAME_TXT = """<b>» <u>File Rename Settings</u></b>
 
-<b>ᴠᴀʀɪᴀʙʟᴇꜱ :</b>
-➲ ᴇᴘɪꜱᴏᴅᴇ - ᴛᴏ ʀᴇᴘʟᴀᴄᴇ ᴇᴘɪꜱᴏᴅᴇ ɴᴜᴍʙᴇʀ
-➲ ǫᴜᴀʟɪᴛʏ - ᴛᴏ ʀᴇᴘʟᴀᴄᴇ ǫᴜᴀʟɪᴛʏ
+<b>How to rename:</b>
+1. Send me your files
+2. Send /done
 
-<b>‣ ꜰᴏʀ ᴇx:- </b> <code> /autorename /autorename {filename} S{season}E{episode} {quality} GOFLIX BOTS </code>
+<b>Commands:</b>
+➲ /settings - open the settings panel (all options as buttons)
+➲ /setprefix TEXT - add text at the start of every file name
+➲ /setsuffix TEXT - add text at the end of every file name (before the extension)
+➲ /removeword word1, word2 - remove words from file names
+➲ /words - show your remove-words list
+➲ /delword WORD - delete one word from the list
+➲ /clear - clear prefix and suffix
 
-<b>‣ /Autorename: ʀᴇɴᴀᴍᴇ ʏᴏᴜʀ ᴍᴇᴅɪᴀ ꜰɪʟᴇꜱ ʙʏ ɪɴᴄʟᴜᴅɪɴɢ 'ᴇᴘɪꜱᴏᴅᴇ' ᴀɴᴅ 'ǫᴜᴀʟɪᴛʏ' ᴠᴀʀɪᴀʙʟᴇꜱ ɪɴ ʏᴏᴜʀ ᴛᴇxᴛ, ᴛᴏ ᴇxᴛʀᴀᴄᴛ ᴇᴘɪꜱᴏᴅᴇ ᴀɴᴅ ǫᴜᴀʟɪᴛʏ ᴘʀᴇꜱᴇɴᴛ ɪɴ ᴛʜᴇ ᴏʀɪɢɪɴᴀʟ ꜰɪʟᴇɴᴀᴍᴇ. """
-    
+I also remove @tags and t.me links from the names automatically."""
+
     ABOUT_TXT = f"""<b><blockquote expandable>❍ <u>ᴍʏ ɴᴀᴍᴇ</u> : <b><i>ᴀᴜᴛᴏ ʀᴇɴᴀᴍᴇ</i></b>
 ❍ ᴅᴇᴠᴇʟᴏᴩᴇʀ : <a href="https://t.me/Goflix_AdminBot">ᴄʟɪᴄᴋ ʜᴇʀᴇ</a>
 ❍ ʟᴀɴɢᴜᴀɢᴇ : <a href="https://www.python.org/">ᴄʟɪᴄᴋ ʜᴇʀᴇ</a>
@@ -127,9 +135,15 @@ class Config(object):
 
 ʀᴇɴᴀᴍᴇ ʙᴏᴛ ɪꜱ ᴀ ʜᴀɴᴅʏ ᴛᴏᴏʟ ᴛʜᴀᴛ ʜᴇʟᴘꜱ ʏᴏᴜ ʀᴇɴᴀᴍᴇ ᴀɴᴅ ᴍᴀɴᴀɢᴇ ʏᴏᴜʀ ꜰɪʟᴇꜱ ᴇꜰꜰᴏʀᴛʟᴇꜱꜱʟʏ.
 
-➲ /autorename: ᴀᴜᴛᴏ ʀᴇɴᴀᴍᴇ ʏᴏᴜʀ ꜰɪʟᴇꜱ.
-➲ /metadata: ᴄᴏᴍᴍᴀɴᴅꜱ ᴛᴏ ᴛᴜʀɴ ᴏɴ ᴏғғ ᴍᴇᴛᴀᴅᴀᴛᴀ.
-➲ /help: ɢᴇᴛ ǫᴜɪᴄᴋ ᴀꜱꜱɪꜱᴛᴀɴᴄᴇ.</b>"""
+➲ /settings: ᴏᴘᴇɴ ᴀʟʟ ꜱᴇᴛᴛɪɴɢꜱ (ᴘʀᴇꜰɪx, ꜱᴜꜰꜰɪx, ᴛʜᴜᴍʙɴᴀɪʟ...).
+➲ /done: ꜱᴛᴀʀᴛ ʀᴇɴᴀᴍɪɴɢ ᴛʜᴇ ꜰɪʟᴇꜱ ʏᴏᴜ ꜱᴇɴᴛ.
+➲ /tasks: ꜱʜᴏᴡ ʀᴜɴɴɪɴɢ ᴛᴀꜱᴋꜱ.
+➲ /setprefix  /setsuffix: ᴀᴅᴅ ᴛᴇxᴛ ᴛᴏ ꜰɪʟᴇ ɴᴀᴍᴇꜱ.
+➲ /removeword: ʀᴇᴍᴏᴠᴇ ᴡᴏʀᴅꜱ ꜰʀᴏᴍ ꜰɪʟᴇ ɴᴀᴍᴇꜱ.
+➲ /metadata: ᴛᴜʀɴ ᴏɴ ᴏғғ ᴍᴇᴛᴀᴅᴀᴛᴀ.
+➲ /set_caption: ꜱᴇᴛ ᴄᴀᴘᴛɪᴏɴ.
+➲ /setdump: ꜱᴇᴛ ʏᴏᴜʀ ᴅᴜᴍᴘ ᴄʜᴀɴɴᴇʟ.
+➲ ꜱᴇɴᴅ ᴀ ᴘʜᴏᴛᴏ: ꜱᴀᴠᴇ ɪᴛ ᴀꜱ ʏᴏᴜʀ ᴛʜᴜᴍʙɴᴀɪʟ.</b>"""
 #================================================================================
 
 
