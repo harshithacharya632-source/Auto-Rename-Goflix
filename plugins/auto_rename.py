@@ -1,8 +1,10 @@
 import asyncio
+import glob
 import logging
 import os
 import re
 import shutil
+import time
 from collections import defaultdict
 from html import escape
 
@@ -21,7 +23,7 @@ from helper.fast_dl import fast_download
 from helper.media import (
     apply_metadata, build_caption, ffmpeg_version, load_meta, make_thumb, probe,
 )
-from helper.settings import get_settings
+from helper.settings import PENDING, get_settings
 from helper.tasks import MANAGER, render_panel
 
 logger = logging.getLogger(__name__)
@@ -29,7 +31,7 @@ logger = logging.getLogger(__name__)
 # -------------------------------------------------------------
 # SETTINGS
 # -------------------------------------------------------------
-MAX_QUEUE = int(getattr(Config, "MAX_QUEUE_FILES", 20))
+MAX_QUEUE = int(getattr(Config, "MAX_QUEUE_FILES", 0))        # 0 = unlimited
 PARALLEL = int(getattr(Config, "MAX_PARALLEL_TASKS", 2))
 GLOBAL_LIMIT = int(getattr(Config, "MAX_GLOBAL_TASKS", 6))
 DL_WORKERS = int(getattr(Config, "DOWNLOAD_WORKERS", 8))
@@ -169,7 +171,7 @@ async def rename_files(client, message: Message):
     media = message.document or message.video or message.audio
     if media.file_size > MAX_FILE_SIZE:
         return await message.reply_text("⚠️ Files over 2GB are not supported.")
-    if len(user_file_list[uid]) + len(MANAGER.active(uid)) >= MAX_QUEUE:
+    if MAX_QUEUE and len(user_file_list[uid]) + len(MANAGER.active(uid)) >= MAX_QUEUE:
         return await message.reply_text(f"❌ Maximum {MAX_QUEUE} files in queue.")
     user_file_list[uid].append(message)
     if uid in detect_task:
@@ -189,10 +191,12 @@ async def start_queue(client, message: Message):
             return await show_panel_message(message)
         return await message.reply_text("❌ No files to rename. Send some first.")
 
-    room = MAX_QUEUE - len(MANAGER.active(uid))
-    if room <= 0:
-        return await message.reply_text(f"❌ Queue is full ({MAX_QUEUE}). Wait for tasks to finish.")
-
+    if MAX_QUEUE:
+        room = MAX_QUEUE - len(MANAGER.active(uid))
+        if room <= 0:
+            return await message.reply_text(f"❌ Queue is full ({MAX_QUEUE}). Wait for tasks to finish.")
+    else:
+        room = len(files)                       # unlimited
     batch, rest = files[:room], files[room:]
     user_file_list[uid] = rest
     detect_message.pop(uid, None)
@@ -231,6 +235,42 @@ async def clear_list(client, message: Message):
     for t in MANAGER.active(uid):
         t.cancel()
     await message.reply_text("🗑 File list cleared and all tasks cancelled.")
+
+
+@Client.on_message(filters.command("allclear") & filters.private)
+async def all_clear(client, message: Message):
+    """Cancels everything for this user and wipes all temporary state, so they can start fresh.
+    Saved settings (prefix, suffix, thumbnail...) are kept unless the user taps the reset button."""
+    uid = message.from_user.id
+    tasks = MANAGER.active(uid)
+    waiting = len(user_file_list.get(uid, []))
+
+    for t in tasks:
+        t.silent = True                         # no "all tasks finished" message for a manual clear
+        t.cancel()
+    user_file_list.pop(uid, None)
+    detect_message.pop(uid, None)
+    if uid in detect_task:
+        detect_task.pop(uid).cancel()
+    PENDING.pop(uid, None)
+    _thumb_cache.pop(uid, None)
+
+    running = [t.aio_task for t in tasks if t.aio_task]
+    if running:
+        await asyncio.wait(running, timeout=15)
+    for d in glob.glob(os.path.join(DOWNLOAD_DIR, f"{uid}_*")):
+        shutil.rmtree(d, ignore_errors=True)
+
+    await message.reply_text(
+        "🧹 <b>All clear!</b>\n\n"
+        f"Cancelled tasks: <b>{len(tasks)}</b>\n"
+        f"Cleared waiting files: <b>{waiting}</b>\n"
+        "Temporary files deleted.\n\n"
+        "You can start fresh now: send your files, then /done.\n"
+        "<i>Your saved settings (prefix, suffix, thumbnail, caption...) were kept.</i>",
+        parse_mode=ParseMode.HTML,
+        reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🗑 Also reset my settings", callback_data="st:reset_ask")]]),
+    )
 
 
 # -------------------------------------------------------------
@@ -273,6 +313,12 @@ async def run_task(client, task):
     try:
         async with MANAGER.slot(uid):
             task.start()
+            if time.time() - task.created > 600:    # waited long in a big queue: refresh the file reference
+                try:
+                    fresh = await client.get_messages(task.chat_id, msg.id)
+                    media = fresh.document or fresh.video or fresh.audio or media
+                except Exception as e:
+                    logger.warning(f"could not refresh message {msg.id}: {e!r}")
             settings = await get_settings(uid)
             final_name = make_name(msg, media, settings)
             task.name = final_name
@@ -360,7 +406,7 @@ async def run_task(client, task):
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
         stats = MANAGER.finish(task, outcome)
-        if stats:
+        if stats and not task.silent:
             await safe_send(
                 client, task.chat_id,
                 f"✅ <b>All tasks finished</b>\n\nDone: {stats['done']}   Failed: {stats['failed']}   Cancelled: {stats['cancelled']}",
