@@ -12,3 +12,4 @@ ffmpeg-python
 python-telegram-bot==13.15
 pymongo
 requests
+uvloop; sys_platform != "win32"
