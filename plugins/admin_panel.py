@@ -1,4 +1,3 @@
-
 from config import *
 from helper.database import *
 from pyrogram.types import Message
@@ -592,7 +591,7 @@ async def tutorial(bot, message):
         text=Config.FILE_NAME_TXT.format(format_template=format_template),
         disable_web_page_preview=True,
         reply_markup=InlineKeyboardMarkup([
-            [InlineKeyboardButton("• Sᴜᴘᴘᴏʀᴛ •", url="https://t.me/trendi_Backup"), InlineKeyboardButton("•⚡Mᴀɪɴ ʜᴜʙ •", url="https://t.me/trendi_Backup")]
+            [InlineKeyboardButton("• Sᴜᴘᴘᴏʀᴛ •", url=Config.SUPPORT_URL), InlineKeyboardButton("•⚡Mᴀɪɴ ʜᴜʙ •", url=Config.UPDATES_URL)]
         ])
     )
 # ----------------------------------------
