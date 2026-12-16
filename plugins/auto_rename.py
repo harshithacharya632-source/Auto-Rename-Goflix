@@ -412,6 +412,8 @@ async def run_task(client, task):
 
                 out = await client.download_media(msg, file_name=path, progress=dl_progress)
                 path = out or path
+                if os.path.getsize(path) != media.file_size:
+                    raise IOError("incomplete download")
 
             size = os.path.getsize(path)
             info = await probe(path)
