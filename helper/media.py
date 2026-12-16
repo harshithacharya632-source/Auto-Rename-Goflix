@@ -53,7 +53,7 @@ def _track_name(stream, n):
 
 
 async def probe(path):
-    info = {"ok": False, "duration": 0, "audio": [], "subtitle": [], "has_video": False}
+    info = {"ok": False, "duration": 0, "audio": [], "subtitle": [], "has_video": False, "width": 0, "height": 0}
     proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -85,6 +85,9 @@ async def probe(path):
             s += 1
             subs.append(_track_name(st, s))
         elif kind == "video" and not (st.get("disposition") or {}).get("attached_pic"):
+            if not info["has_video"]:
+                info["width"] = int(st.get("width") or 0)
+                info["height"] = int(st.get("height") or 0)
             info["has_video"] = True
 
     try:
@@ -230,3 +233,29 @@ async def apply_metadata(path, meta, on_bytes):
                 os.remove(tmp)
             except OSError:
                 pass
+
+
+# -------------------------------------------------------------
+# THUMBNAIL  (Telegram needs a small JPEG, max 320px and under 200 KB)
+# -------------------------------------------------------------
+async def make_thumb(src, dst):
+    """Resizes any image to a valid Telegram thumbnail. Returns True on success."""
+    proc = None
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "ffmpeg", "-y", "-loglevel", "error", "-i", src,
+            "-vf", "scale=w=320:h=320:force_original_aspect_ratio=decrease",
+            "-frames:v", "1", "-q:v", "5", dst,
+            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL,
+        )
+        await asyncio.wait_for(proc.wait(), timeout=30)
+        return proc.returncode == 0 and os.path.exists(dst) and 0 < os.path.getsize(dst) < 200 * 1024
+    except asyncio.CancelledError:
+        if proc and proc.returncode is None:
+            proc.kill()
+        raise
+    except Exception as e:
+        logger.warning(f"thumbnail resize failed: {e!r}")
+        if proc and proc.returncode is None:
+            proc.kill()
+        return False
