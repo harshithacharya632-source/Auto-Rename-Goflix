@@ -260,7 +260,7 @@ async def _mkv_inplace(path, meta, info):
                 pass
 
 
-async def apply_metadata(path, meta, on_bytes, info=None):
+async def apply_metadata(path, meta, on_bytes, info=None, on_engine=None):
     """
     Writes the user's metadata into the file. MKV files are edited in place when possible
     (instant); everything else is rewritten with ffmpeg -c copy into a temp file, then swapped in.
@@ -269,9 +269,14 @@ async def apply_metadata(path, meta, on_bytes, info=None):
     """
     if not any(meta.values()):
         return True                         # every field is empty: nothing to write
-    if path.lower().endswith(".mkv") and await _mkv_inplace(path, meta, info):
-        on_bytes(os.path.getsize(path))
-        return True
+    if path.lower().endswith(".mkv") and info and shutil.which("mkvpropedit"):
+        if on_engine:
+            on_engine("mkvpropedit")
+        if await _mkv_inplace(path, meta, info):
+            on_bytes(os.path.getsize(path))
+            return True
+    if on_engine:
+        on_engine(f"FFmpeg v{await ffmpeg_version()}")
 
     base, ext = os.path.splitext(path)
     tmp = f"{base}.meta{ext}"
