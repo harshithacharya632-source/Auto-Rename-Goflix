@@ -35,7 +35,7 @@ logger = logging.getLogger(__name__)
 MAX_QUEUE = int(getattr(Config, "MAX_QUEUE_FILES", 0))        # 0 = unlimited
 PARALLEL = int(getattr(Config, "MAX_PARALLEL_TASKS", 2))
 GLOBAL_LIMIT = int(getattr(Config, "MAX_GLOBAL_TASKS", 6))
-DL_WORKERS = int(getattr(Config, "DOWNLOAD_WORKERS", 8))
+DL_WORKERS = int(getattr(Config, "DOWNLOAD_WORKERS", 16))
 MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024  # 2GB
 RESUME_TASKS = bool(getattr(Config, "RESUME_TASKS", True))
 MAX_RESUME_ATTEMPTS = int(getattr(Config, "MAX_RESUME_ATTEMPTS", 5))
@@ -420,7 +420,7 @@ async def run_task(client, task):
             meta = await load_meta(rexbots, uid) if info["ok"] else None
             if meta:
                 task.set_stage("Metadata", size, f"FFmpeg v{await ffmpeg_version()}")
-                await apply_metadata(path, meta, task.update)
+                await apply_metadata(path, meta, task.update, info)
                 size = os.path.getsize(path)
 
             # ---------- 3. CAPTION + THUMB ----------
