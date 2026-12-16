@@ -10,7 +10,7 @@ from pyrogram.errors import FloodWait, MessageNotModified
 from pyrogram.types import InlineKeyboardButton as Btn, InlineKeyboardMarkup as Kb
 
 from helper.database import rexbots
-from helper.dump import get_dump, del_dump, connect_dump
+from helper.dump import get_dumps, del_dump, connect_dump
 from helper.settings import (
     MAX_WORDS, PENDING, add_words, clear_words, db_set_field, del_word, get_settings, reset_user, save_settings,
 )
@@ -50,7 +50,7 @@ async def meta_on(uid):
 async def main_panel(uid, name):
     s = await get_settings(uid)
     thumb = bool(await rexbots.get_thumbnail(uid))
-    dump = await get_dump(rexbots, uid)
+    dumps = await get_dumps(rexbots, uid)
     cap = await rexbots.get_caption(uid)
     media = s["upload_type"] == "media"
     n = len(s["remove_words"])
@@ -63,7 +63,7 @@ async def main_panel(uid, name):
         f"Remove Words is <b>{n} word{'s' if n != 1 else ''}</b>\n"
         f"Metadata is <b>{'ON' if await meta_on(uid) else 'OFF'}</b>\n"
         f"Thumbnail is <b>{'Set' if thumb else 'Not set'}</b>\n"
-        f"Upload Chat is <b>{dump if dump else 'None'}</b>\n"
+        f"Upload Chats: <b>{len(dumps) or 'None'}</b>\n"
         f"Caption is <code>{escape(short(cap, 60)) if cap else 'Default (name, size, audio, subtitle)'}</code>\n\n"
         "<i>All settings are saved and stay after restarts.</i>"
     )
@@ -75,7 +75,7 @@ async def main_panel(uid, name):
          Btn(("✅ " if s["suffix"] else "") + "Suffix", callback_data="st:suffix")],
         [Btn(("✅ " if n else "") + "Remove Words", callback_data="st:words"),
          Btn(("✅ " if cap else "") + "Caption", callback_data="st:caption")],
-        [Btn("✅ 1 Chat Set" if dump else "Upload Chat", callback_data="st:dump")],
+        [Btn(f"✅ {len(dumps)} Chat(s) Set" if dumps else "Upload Chat", callback_data="st:dump")],
         [Btn("Back", callback_data="help"), Btn("Close", callback_data="st:close")],
     ])
     return text, kb
@@ -175,23 +175,28 @@ async def caption_panel(uid, name):
 
 
 async def dump_panel(uid, name, client=None):
-    cid = await get_dump(rexbots, uid)
-    title = ""
-    if cid and client:
-        try:
-            title = escape((await client.get_chat(cid)).title or "")
-        except Exception:
-            title = "unknown (is the bot still admin?)"
+    dumps = await get_dumps(rexbots, uid)
+    lines, rows = [], []
+    for i, cid in enumerate(dumps, 1):
+        title = str(cid)
+        if client:
+            try:
+                title = (await client.get_chat(cid)).title or title
+            except Exception:
+                title = "unknown (is the bot still admin?)"
+        lines.append(f"{i}. <b>{escape(title)}</b> <code>{cid}</code>")
+        rows.append([Btn(f"🗑 Remove {i}. {short(title, 25)}", callback_data=f"st:del_dump:{cid}")])
+    current = "\n".join(lines) or "<b>None</b>"
     text = (
-        "📤 <b>Upload Chat (Dump Channel)</b>\n\n"
-        f"Current: <b>{title or 'None'}</b> <code>{cid or ''}</code>\n\n"
-        "Every renamed file is also copied to this channel.\n"
-        "Add me to the channel as admin (post permission) first."
+        "📤 <b>Upload Chats (Dump Channels)</b>\n\n"
+        f"{current}\n\n"
+        "Every renamed file is sent to all these channels, not to the bot PM.\n"
+        "Add me to a channel as admin (post permission) first."
     )
-    row = [Btn("✏️ Change Chat" if cid else "✏️ Set Chat", callback_data="st:ask_dump")]
-    if cid:
-        row.append(Btn("🗑 Remove", callback_data="st:del_dump"))
-    return text, _nav([row])
+    rows.append([Btn("➕ Add Chat", callback_data="st:ask_dump")])
+    if len(dumps) > 1:
+        rows.append([Btn("🗑 Remove All", callback_data="st:del_dump")])
+    return text, _nav(rows)
 
 
 async def rename_panel(uid, name):
@@ -490,6 +495,10 @@ async def st_buttons(client, query):
             text, kb = await caption_panel(uid, name)
         elif data == "st:del_dump":
             await del_dump(rexbots, uid)
+            note = "All dump chats removed"
+            text, kb = await dump_panel(uid, name, client)
+        elif data.startswith("st:del_dump:"):
+            await del_dump(rexbots, uid, int(data.split(":")[2]))
             note = "Dump chat removed"
             text, kb = await dump_panel(uid, name, client)
         else:                                   # st:main, st:thumb, st:meta, st:prefix, ...
