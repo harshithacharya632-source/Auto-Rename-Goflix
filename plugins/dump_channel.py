@@ -1,11 +1,9 @@
-import re
 from html import escape
 
 from pyrogram import Client, filters
-from pyrogram.errors import FloodWait
 
 from helper.database import rexbots
-from helper.dump import get_dump, set_dump, del_dump
+from helper.dump import get_dump, del_dump, connect_dump
 
 USAGE = (
     "<b>Usage:</b> <code>/setdump -1001234567890</code>\n\n"
@@ -20,32 +18,8 @@ USAGE = (
 async def set_dump_cmd(client, message):
     if len(message.command) < 2:
         return await message.reply_text(USAGE)
-
-    raw = message.command[1].strip()
-    target = int(raw) if re.fullmatch(r"-?\d+", raw) else raw
-
-    try:
-        chat = await client.get_chat(target)
-    except FloodWait as e:
-        return await message.reply_text(f"⏳ Too many requests, try again in {e.value}s")
-    except Exception:
-        return await message.reply_text(
-            "❌ I can't find that chat.\nAdd me to the channel as admin first, then send the ID again."
-        )
-
-    # a real test message proves the bot can post there
-    try:
-        await client.send_message(chat.id, "✅ Dump channel connected. Your renamed files will be copied here.")
-    except FloodWait as e:
-        return await message.reply_text(f"⏳ Too many requests, try again in {e.value}s")
-    except Exception as e:
-        return await message.reply_text(
-            f"❌ I can't post in <b>{escape(chat.title or str(chat.id))}</b>.\nMake me admin with 'Post messages' permission.\n\n<code>{str(e)[:150]}</code>"
-        )
-
-    if not await set_dump(rexbots, message.from_user.id, chat.id):
-        return await message.reply_text("❌ Send /start first, then set the dump channel again.")
-    await message.reply_text(f"✅ Dump channel set: <b>{escape(chat.title or str(chat.id))}</b>\n<code>{chat.id}</code>")
+    ok, text = await connect_dump(client, rexbots, message.from_user.id, message.command[1])
+    await message.reply_text(text)
 
 
 @Client.on_message(filters.private & filters.command(["seedump", "dump"]))
