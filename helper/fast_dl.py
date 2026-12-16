@@ -7,22 +7,30 @@ import time
 from pyrogram.errors import FloodWait
 from pyrogram.file_id import FileId
 
+from helper.fast_transfer import get_pool
+
 logger = logging.getLogger(__name__)
 
 CHUNK = 1024 * 1024      # Telegram get_file chunk used by Pyrogram
 BLOCK = 4                # chunks per work item (4 MB)
 
 
-def _write_at(fd, data, pos):
-    mv = memoryview(data)
-    while len(mv):
-        if hasattr(os, "pwrite"):
-            n = os.pwrite(fd, mv, pos)
-        else:
-            os.lseek(fd, pos, os.SEEK_SET)
-            n = os.write(fd, mv)
-        mv = mv[n:]
-        pos += n
+def _write_at(path, data, pos):
+    """Runs in a thread. Opens the file itself for every write, so a cancelled task can never
+    leave a thread writing into a file handle that was closed (or reused) in the meantime."""
+    fd = os.open(path, os.O_WRONLY | getattr(os, "O_BINARY", 0))
+    try:
+        mv = memoryview(data)
+        while len(mv):
+            if hasattr(os, "pwrite"):
+                n = os.pwrite(fd, mv, pos)
+            else:
+                os.lseek(fd, pos, os.SEEK_SET)
+                n = os.write(fd, mv)
+            mv = mv[n:]
+            pos += n
+    finally:
+        os.close(fd)
 
 
 # -------------------------------------------------------------
@@ -62,12 +70,15 @@ def _save_state(path, size, done_blocks, complete=False):
         logger.warning(f"could not write resume state: {e!r}")
 
 
-async def fast_download(client, media, path, on_bytes, workers=8):
+async def fast_download(client, media, path, on_bytes, workers=16):
     """
     Downloads one Telegram file with several get_file streams running at once.
     The file is split into 4 MB blocks, workers pull blocks from a queue and write
     each chunk straight to its offset. FloodWait and network errors retry only the
     part of the block that is still missing.
+
+    The streams are spread over a pool of connections (see helper/fast_transfer.py): one
+    connection alone is limited by Telegram to about 10-15 MB/s.
 
     Resumable: finished blocks are recorded in "<path>.parts". If the bot restarts, the
     next call with the same path fetches only the blocks that are missing, and a download
@@ -102,7 +113,12 @@ async def fast_download(client, media, path, on_bytes, workers=8):
             f.truncate(size)
         _save_state(path, size, done_blocks)
 
-    fd = os.open(path, os.O_RDWR | getattr(os, "O_BINARY", 0))
+    try:
+        await get_pool(client, fid.dc_id)
+    except Exception as e:
+        logger.warning(f"extra connections not available ({e!r}), using the single normal connection")
+
+    loop = asyncio.get_running_loop()
     blocks = asyncio.Queue()
     for start in range(0, total_chunks, BLOCK):
         if start not in done_blocks:
@@ -128,7 +144,7 @@ async def fast_download(client, media, path, on_bytes, workers=8):
         while done < count:
             try:
                 async for chunk in client.get_file(fid, size, limit=count - done, offset=start + done):
-                    _write_at(fd, chunk, (start + done) * CHUNK)
+                    await loop.run_in_executor(None, _write_at, path, chunk, (start + done) * CHUNK)
                     done += 1
                     got += len(chunk)
                     on_bytes(len(chunk))
@@ -164,8 +180,6 @@ async def fast_download(client, media, path, on_bytes, workers=8):
         await asyncio.gather(*tasks, return_exceptions=True)
         checkpoint(force=True)          # keep every finished block for the next try
         raise
-    finally:
-        os.close(fd)
 
     if got != size:
         raise IOError(f"incomplete download {got}/{size}")
