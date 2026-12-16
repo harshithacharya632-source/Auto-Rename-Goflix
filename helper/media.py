@@ -28,6 +28,10 @@ LANGS = {
 
 _ffmpeg_ver = None
 
+# False (default): MKV is rewritten with FFmpeg, so /tasks shows real metadata progress.
+# Set env METADATA_FAST=true to edit MKV in place with mkvpropedit (about 1s, but no progress).
+METADATA_FAST = os.environ.get("METADATA_FAST", "false").lower() in ("1", "true", "yes", "on")
+
 
 # -------------------------------------------------------------
 # SAFE CAPTION FORMAT  ({unknown} and stray braces never crash)
@@ -269,7 +273,7 @@ async def apply_metadata(path, meta, on_bytes, info=None, on_engine=None):
     """
     if not any(meta.values()):
         return True                         # every field is empty: nothing to write
-    if path.lower().endswith(".mkv") and info and shutil.which("mkvpropedit"):
+    if METADATA_FAST and path.lower().endswith(".mkv") and info and shutil.which("mkvpropedit"):
         if on_engine:
             on_engine("mkvpropedit")
         if await _mkv_inplace(path, meta, info):
@@ -319,6 +323,10 @@ async def apply_metadata(path, meta, on_bytes, info=None, on_engine=None):
             os.replace(tmp, path)
             return True
         logger.warning(f"ffmpeg metadata failed: {err.decode('utf-8', 'ignore')[-300:]}")
+        if not METADATA_FAST and ext.lower() == ".mkv" and info and shutil.which("mkvpropedit"):
+            if on_engine:                   # FFmpeg could not copy this MKV: try the in-place edit
+                on_engine("mkvpropedit")
+            return await _mkv_inplace(path, meta, info)
         return False
     except asyncio.CancelledError:
         if proc and proc.returncode is None:
