@@ -1,4 +1,5 @@
 import os
+import asyncio
 import time
 import inspect
 import pyromod.listen
@@ -9,6 +10,8 @@ from pyrogram.raw.all import layer
 from config import Config
 from aiohttp import web
 from route import web_server
+from helper.tasks import MANAGER
+from helper import task_store
 import pyrogram.utils
 from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BotCommand, BotCommandScopeChat
 # ----------------------------------------
@@ -122,6 +125,14 @@ class Bot(Client):
             await web.TCPSite(app, "0.0.0.0", PORT).start()
         print(f"{me.first_name} Is Started.....✨️")
 
+        # Continue every file that was still queued or running when the bot last stopped.
+        # Runs in the background so the notices below are not delayed by it.
+        try:
+            from plugins.auto_rename import resume_tasks
+            self._resume_job = asyncio.create_task(resume_tasks(self))
+        except Exception as e:
+            print(f"Could not resume saved tasks: {e}")
+
         # command menu shown next to the message box (the "Menu" button)
         try:
             await self.set_bot_commands([BotCommand(c, d) for c, d in USER_COMMANDS])
@@ -156,6 +167,10 @@ class Bot(Client):
                 print(f"Failed to send message in chat {chat_id}: {e}")
 
     async def stop(self, *args):
+        # Tasks that fail while the connection closes are NOT real failures: they stay saved
+        # and continue on the next start.
+        MANAGER.shutting_down = True
+        await task_store.clear_running()        # planned stop: does not count as a crash attempt
         if self.premium_client:
             await self.premium_client.stop()
         await super().stop()
