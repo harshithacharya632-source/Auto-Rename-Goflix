@@ -31,7 +31,7 @@ class Config(object):
 
     # queue / speed settings
     MAX_PARALLEL_TASKS = int(os.environ.get("MAX_PARALLEL_TASKS", "2"))      # tasks running at once per user
-    MAX_QUEUE_FILES = int(os.environ.get("MAX_QUEUE_FILES", "20"))           # files per user queue
+    MAX_QUEUE_FILES = int(os.environ.get("MAX_QUEUE_FILES", "0"))            # files per user queue, 0 = unlimited
     MAX_GLOBAL_TASKS = int(os.environ.get("MAX_GLOBAL_TASKS", "6"))          # tasks running at once for all users
     DOWNLOAD_WORKERS = int(os.environ.get("DOWNLOAD_WORKERS", "8"))          # parallel streams per download
     MAX_CONCURRENT_TRANSMISSIONS = int(os.environ.get("MAX_CONCURRENT_TRANSMISSIONS", "32"))
@@ -58,6 +58,7 @@ class Config(object):
 ➲ /words - show your remove-words list
 ➲ /delword WORD - delete one word from the list
 ➲ /clear - clear prefix and suffix
+➲ /allclear - cancel all tasks, clear the file list and start fresh
 
 I also remove @tags and t.me links from the names automatically."""
 
@@ -138,6 +139,7 @@ I also remove @tags and t.me links from the names automatically."""
 ➲ /settings: ᴏᴘᴇɴ ᴀʟʟ ꜱᴇᴛᴛɪɴɢꜱ (ᴘʀᴇꜰɪx, ꜱᴜꜰꜰɪx, ᴛʜᴜᴍʙɴᴀɪʟ...).
 ➲ /done: ꜱᴛᴀʀᴛ ʀᴇɴᴀᴍɪɴɢ ᴛʜᴇ ꜰɪʟᴇꜱ ʏᴏᴜ ꜱᴇɴᴛ.
 ➲ /tasks: ꜱʜᴏᴡ ʀᴜɴɴɪɴɢ ᴛᴀꜱᴋꜱ.
+➲ /allclear: ᴄᴀɴᴄᴇʟ ᴇᴠᴇʀʏᴛʜɪɴɢ ᴀɴᴅ ꜱᴛᴀʀᴛ ꜰʀᴇꜱʜ.
 ➲ /setprefix  /setsuffix: ᴀᴅᴅ ᴛᴇxᴛ ᴛᴏ ꜰɪʟᴇ ɴᴀᴍᴇꜱ.
 ➲ /removeword: ʀᴇᴍᴏᴠᴇ ᴡᴏʀᴅꜱ ꜰʀᴏᴍ ꜰɪʟᴇ ɴᴀᴍᴇꜱ.
 ➲ /metadata: ᴛᴜʀɴ ᴏɴ ᴏғғ ᴍᴇᴛᴀᴅᴀᴛᴀ.
