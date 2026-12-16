@@ -176,7 +176,7 @@ class Bot(Client):
                         f"ɪ ᴅɪᴅɴ'ᴛ sʟᴇᴘᴛ sɪɴᴄᴇ​: `{uptime_string}`"
                     ),
                     reply_markup=InlineKeyboardMarkup(
-                        [[InlineKeyboardButton("ᴜᴘᴅᴀᴛᴇs", url="https://t.me/trendi_Backup")]]
+                        [[InlineKeyboardButton("ᴜᴘᴅᴀᴛᴇs", url=Config.UPDATES_URL)]]
                     )
                 )
             except Exception as e:
