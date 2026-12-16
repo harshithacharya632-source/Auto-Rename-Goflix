@@ -696,9 +696,9 @@ async def leaderboard_handler(bot: Client, message: Message):
             if pipeline and filter_type != "lifetime":
                 users = await rexbots.col.aggregate(pipeline).to_list(10)
             elif filter_type == "lifetime":
-                users = await rexbots.col.find().sort("rename_count", -1).limit(10).to_list(10)
+                users = await rexbots.col.find({"rename_count": {"$gt": 0}}).sort("rename_count", -1).limit(10).to_list(10)
             else:
-                users = await rexbots.col.find().sort("rename_count", -1).limit(10).to_list(10)
+                users = await rexbots.col.find({"rename_count": {"$gt": 0}}).sort("rename_count", -1).limit(10).to_list(10)
 
             if not users:
                 return None
