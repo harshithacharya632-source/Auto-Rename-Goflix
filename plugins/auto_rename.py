@@ -11,7 +11,7 @@ from html import escape
 import pyrogram
 from pyrogram import Client, filters, StopPropagation
 from pyrogram.enums import ParseMode
-from pyrogram.errors import FloodWait, MessageNotModified
+from pyrogram.errors import FloodWait, MessageNotModified, ChatWriteForbidden, ChatAdminRequired, ChannelPrivate, PeerIdInvalid
 from pyrogram.types import (
     CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message,
 )
@@ -19,7 +19,7 @@ from pyrogram.types import (
 from config import Config
 from helper import task_store
 from helper.database import rexbots
-from helper.dump import get_dump, copy_to_dump
+from helper.dump import get_dump
 from helper.fast_dl import fast_download
 from helper.media import (
     apply_metadata, build_caption, ffmpeg_version, load_meta, make_thumb, probe,
@@ -48,6 +48,7 @@ THUMB_DIR = os.path.abspath("thumbs")
 user_file_list = defaultdict(list)
 detect_message = {}
 detect_task = {}
+panel_message = {}          # last /tasks panel of each user, so it can be erased
 _thumb_cache = {}
 _thumb_locks = {}
 
@@ -281,8 +282,15 @@ async def tasks_cmd(client, message: Message):
 
 
 async def show_panel_message(message: Message):
-    text, kb = build_panel(message.from_user.id)
-    await message.reply_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    uid = message.from_user.id
+    old = panel_message.pop(uid, None)
+    if old:
+        try:
+            await old.delete()
+        except Exception as e:
+            logger.info(f"could not delete the old task panel: {e!r}")
+    text, kb = build_panel(uid)
+    panel_message[uid] = await message.reply_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
 
 
 @Client.on_message(filters.command("clearlist") & filters.private)
@@ -437,8 +445,25 @@ async def run_task(client, task):
             async def up_progress(current, total):
                 task.update(current)
 
+            # ---------- DUMP CHANNEL: if set, the file goes ONLY there, not to the bot PM ----------
+            target = task.chat_id
+            dump = await get_dump(rexbots, uid)
+
+            async def dump_failed(error):
+                await safe_send(client, task.chat_id,
+                                f"⚠️ Could not send <code>{escape(final_name)}</code> to your dump channel, "
+                                f"sending it here instead.\n<code>{escape(str(error)[:120])}</code>",
+                                parse_mode=ParseMode.HTML)
+
+            if dump:
+                try:
+                    await client.get_chat(dump)         # also re-caches the channel after a restart
+                    target = dump
+                except Exception as e:
+                    await dump_failed(e)
+
             common = dict(
-                chat_id=task.chat_id, caption=caption,
+                caption=caption,
                 parse_mode=ParseMode.HTML if use_html else None,
                 thumb=thumb, progress=up_progress,
             )
@@ -448,27 +473,24 @@ async def run_task(client, task):
                     task.update(0)
                     if kind == "video":
                         sent = await client.send_video(
-                            video=path, duration=info["duration"], width=info["width"],
+                            chat_id=target, video=path, duration=info["duration"], width=info["width"],
                             height=info["height"], supports_streaming=True, **common)
                     elif kind == "audio":
-                        sent = await client.send_audio(audio=path, duration=info["duration"], **common)
+                        sent = await client.send_audio(
+                            chat_id=target, audio=path, duration=info["duration"], **common)
                     else:
-                        sent = await client.send_document(document=path, **common)
+                        sent = await client.send_document(chat_id=target, document=path, **common)
                     break
                 except FloodWait as e:
                     logger.warning(f"FloodWait {e.value}s on upload, sleeping")
                     await asyncio.sleep(e.value + 1)
+                except (ChatWriteForbidden, ChatAdminRequired, ChannelPrivate, PeerIdInvalid) as e:
+                    if target == task.chat_id:
+                        raise
+                    await dump_failed(e)                # do not lose the file: send it to the PM
+                    target = task.chat_id
             if sent is None:
                 raise RuntimeError("Upload failed (FloodWait or cancelled by Telegram)")
-
-            # ---------- 5. DUMP CHANNEL ----------
-            dump = await get_dump(rexbots, uid)
-            if dump:
-                err = await copy_to_dump(client, sent, dump)
-                if err:
-                    await safe_send(client, task.chat_id,
-                                    f"⚠️ Could not copy <code>{escape(final_name)}</code> to your dump channel:\n<code>{escape(err)}</code>",
-                                    parse_mode=ParseMode.HTML)
             outcome = "done"
 
     except asyncio.CancelledError:
