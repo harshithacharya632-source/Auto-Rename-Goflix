@@ -41,19 +41,39 @@ def safe_format(template, **kw):
 # -------------------------------------------------------------
 # FFPROBE  (non-blocking)
 # -------------------------------------------------------------
-def _track_name(stream, n):
-    tags = {str(k).lower(): v for k, v in (stream.get("tags") or {}).items()}
-    code = str(tags.get("language", "")).lower().strip()
-    if code and code != "und":
-        return LANGS.get(code, code.upper())
-    title = str(tags.get("title", "")).strip()
-    if title:
-        return title[:25]
-    return f"Track {n}"
+_NAMES = sorted({v for v in LANGS.values()}, key=len, reverse=True)
+_NAME_RE = re.compile(r"\b(" + "|".join(re.escape(n) for n in _NAMES) + r")\b", re.I)
+_CODE_RE = re.compile(r"\b(eng|hin|tam|tel|mal|kan|jpn|kor)\b", re.I)
+_JUNK_RE = re.compile(
+    r"(https?://\S+|www\.\S+|t\.me/\S+|@\w+|\b[\w-]+\.(?:com|net|org|re|in|xyz|to|cc|co|me|tv|vip|ws|ink|wtf|info|site|club|pro|biz|lol)\b)",
+    re.I,
+)
+
+
+def _track_lang(stream):
+    """
+    Returns a language name for the track, or None.
+    Channel names, links and other titles are never shown: only real languages.
+    """
+    tags = {str(k).lower(): str(v) for k, v in (stream.get("tags") or {}).items()}
+    code = tags.get("language", "").lower().strip()
+    if code in LANGS:
+        return LANGS[code]
+    if re.fullmatch(r"[a-z]{3}", code) and code != "und":
+        return code.upper()
+    title = _JUNK_RE.sub(" ", tags.get("title", ""))        # drop links / @channels first
+    m = _NAME_RE.search(title)
+    if m:
+        return next(n for n in _NAMES if n.lower() == m.group(1).lower())
+    m = _CODE_RE.search(title)
+    if m:
+        return LANGS[m.group(1).lower()]
+    return None
 
 
 async def probe(path):
-    info = {"ok": False, "duration": 0, "audio": [], "subtitle": [], "has_video": False, "width": 0, "height": 0}
+    info = {"ok": False, "duration": 0, "audio": [], "subtitle": [], "has_video": False, "width": 0, "height": 0,
+            "audio_count": 0, "subtitle_count": 0}
     proc = None
     try:
         proc = await asyncio.create_subprocess_exec(
@@ -75,15 +95,19 @@ async def probe(path):
             proc.kill()
         return info
 
-    audio, subs, a, s = [], [], 0, 0
+    audio, subs = [], []
     for st in data.get("streams", []):
         kind = st.get("codec_type")
         if kind == "audio":
-            a += 1
-            audio.append(_track_name(st, a))
+            info["audio_count"] += 1
+            lang = _track_lang(st)
+            if lang:
+                audio.append(lang)
         elif kind == "subtitle":
-            s += 1
-            subs.append(_track_name(st, s))
+            info["subtitle_count"] += 1
+            lang = _track_lang(st)
+            if lang:
+                subs.append(lang)
         elif kind == "video" and not (st.get("disposition") or {}).get("attached_pic"):
             if not info["has_video"]:
                 info["width"] = int(st.get("width") or 0)
@@ -111,8 +135,9 @@ def build_caption(template, name, size_bytes, info):
     """
     size = humanbytes(size_bytes)
     duration = convert(info["duration"]) if info["duration"] else ""
-    audio = ", ".join(info["audio"]) or "N/A"
-    subtitle = ", ".join(info["subtitle"]) or ("None" if info["ok"] else "N/A")
+    audio = ", ".join(info["audio"]) or ("Unknown" if info["audio_count"] else "N/A")
+    subtitle = ", ".join(info["subtitle"]) or (
+        "Unknown" if info["subtitle_count"] else ("None" if info["ok"] else "N/A"))
 
     if template:
         text = safe_format(
@@ -124,7 +149,7 @@ def build_caption(template, name, size_bytes, info):
     lines = [f"<code>{escape(name)}</code>", "", f"📦 <b>Size :</b> {escape(size)}"]
     if duration:
         lines.append(f"⏱ <b>Duration :</b> {duration}")
-    if info["audio"]:
+    if info["audio_count"]:
         lines.append(f"🔊 <b>Audio :</b> {escape(audio)}")
     if info["has_video"]:
         lines.append(f"💬 <b>Subtitle :</b> {escape(subtitle)}")
