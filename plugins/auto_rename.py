@@ -441,9 +441,16 @@ async def run_task(client, task):
 
             # ---------- 2. METADATA (only if ON and file is media) ----------
             meta = await load_meta(rexbots, uid) if info["ok"] else None
-            if meta:
+            if not info["ok"]:
+                task.meta_status = "Skipped (not a media file)"
+            elif not meta:
+                task.meta_status = "Off"
+            elif not any(meta.values()):
+                task.meta_status = "ON, but all fields are empty"
+            else:
                 task.set_stage("Metadata", size, f"FFmpeg v{await ffmpeg_version()}")
-                await apply_metadata(path, meta, task.update, info)
+                added = await apply_metadata(path, meta, task.update, info)
+                task.meta_status = "✅ Added" if added else "⚠️ Failed, file sent without it"
                 size = os.path.getsize(path)
 
             # ---------- 3. CAPTION + THUMB ----------
