@@ -5,7 +5,7 @@ import os
 import re
 import shutil
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from html import escape
 
 import pyrogram
@@ -17,6 +17,7 @@ from pyrogram.types import (
 )
 
 from config import Config
+from helper import task_store
 from helper.database import rexbots
 from helper.dump import get_dump, copy_to_dump
 from helper.fast_dl import fast_download
@@ -36,6 +37,8 @@ PARALLEL = int(getattr(Config, "MAX_PARALLEL_TASKS", 2))
 GLOBAL_LIMIT = int(getattr(Config, "MAX_GLOBAL_TASKS", 6))
 DL_WORKERS = int(getattr(Config, "DOWNLOAD_WORKERS", 8))
 MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024  # 2GB
+RESUME_TASKS = bool(getattr(Config, "RESUME_TASKS", True))
+MAX_RESUME_ATTEMPTS = int(getattr(Config, "MAX_RESUME_ATTEMPTS", 5))
 
 MANAGER.configure(PARALLEL, GLOBAL_LIMIT)
 
@@ -61,6 +64,48 @@ async def safe_send(client, chat_id, text, **kw):
         except Exception as e:
             logger.warning(f"send_message failed: {e!r}")
             return None
+
+
+async def get_peer_hash(client, uid):
+    """access_hash of a user, saved with the queue so the bot can reach them again after a redeploy."""
+    try:
+        return getattr(await client.resolve_peer(uid), "access_hash", None)
+    except Exception as e:
+        logger.warning(f"could not read peer hash of {uid}: {e!r}")
+        return None
+
+
+async def seed_peer(client, uid, access_hash):
+    """After a redeploy the session file (Pyrogram's peer cache) is gone, and a bot can not look a
+    user up by id alone. Put the saved access_hash back so get_messages / send_message work."""
+    if not access_hash:
+        return
+    try:
+        await client.storage.get_peer_by_id(uid)            # already known: leave it alone
+    except KeyError:
+        try:
+            await client.storage.update_peers([(uid, int(access_hash), "user", None, None)])
+        except Exception as e:
+            logger.warning(f"could not restore peer {uid}: {e!r}")
+    except Exception as e:
+        logger.warning(f"peer check failed for {uid}: {e!r}")
+
+
+async def fetch_message(client, chat_id, msg_id, tries=3):
+    """Fresh copy of a message (new file reference). None if it is gone or can not be loaded."""
+    for attempt in range(tries):
+        try:
+            m = await client.get_messages(chat_id, msg_id)
+            if m is None or m.empty or not (m.document or m.video or m.audio):
+                return None
+            return m
+        except FloodWait as e:
+            await asyncio.sleep(e.value + 1)
+        except Exception as e:
+            logger.warning(f"get_messages({chat_id}, {msg_id}) try {attempt + 1}/{tries}: {e!r}")
+            if attempt + 1 < tries:
+                await asyncio.sleep(2 * (attempt + 1))
+    return None
 
 
 def make_name(message, media, s):
@@ -204,10 +249,25 @@ async def start_queue(client, message: Message):
         detect_task.pop(uid).cancel()
 
     name = message.from_user.first_name or "User"
+
+    # Save the queue BEFORE anything starts, so a restart at any moment can pick it up again.
+    access_hash = await get_peer_hash(client, uid)
+    base = time.time_ns()
+    await task_store.save_many([
+        {
+            "_id": task_store.make_key(msg.chat.id, msg.id),
+            "user_id": uid, "user_name": name, "chat_id": msg.chat.id, "msg_id": msg.id,
+            "name": (msg.document or msg.video or msg.audio).file_name or "file",
+            "seq": base + i, "access_hash": access_hash, "attempts": 0, "running": False,
+        }
+        for i, msg in enumerate(batch)
+    ])
+
     for msg in batch:
         media = msg.document or msg.video or msg.audio
         t = MANAGER.add(uid, name, msg.chat.id, msg, media.file_name or "file")
         t.aio_task = asyncio.create_task(run_task(client, t))
+    await task_store.save_stats(uid, MANAGER.stats.get(uid))
 
     if rest:
         await message.reply_text(f"⚠️ Queue limit reached. {len(rest)} file(s) are waiting, send /done again later.")
@@ -234,6 +294,7 @@ async def clear_list(client, message: Message):
         detect_task.pop(uid).cancel()
     for t in MANAGER.active(uid):
         t.cancel()
+    await task_store.remove_user(uid)           # the user asked for this, so it must not come back after a restart
     await message.reply_text("🗑 File list cleared and all tasks cancelled.")
 
 
@@ -255,6 +316,7 @@ async def all_clear(client, message: Message):
     PENDING.pop(uid, None)
     _thumb_cache.pop(uid, None)
 
+    await task_store.remove_user(uid)           # the user asked for this, so it must not come back after a restart
     running = [t.aio_task for t in tasks if t.aio_task]
     if running:
         await asyncio.wait(running, timeout=15)
@@ -295,6 +357,7 @@ async def task_buttons(client, query: CallbackQuery):
                 await query.answer("Task already finished", show_alert=True)
             else:
                 task.cancel()
+                await task_store.remove(task.key)
                 await query.answer("⛔ Task cancelled")
     except Exception as e:
         logger.warning(f"task button error: {e!r}")
@@ -306,19 +369,29 @@ async def task_buttons(client, query: CallbackQuery):
 # -------------------------------------------------------------
 async def run_task(client, task):
     uid = task.user_id
-    msg = task.message
-    media = msg.document or msg.video or msg.audio
-    work_dir = os.path.join(DOWNLOAD_DIR, f"{uid}_{task.id}")
-    outcome = "failed"
+    # Same folder name before and after a restart, so a half-finished download can be continued.
+    work_dir = os.path.join(DOWNLOAD_DIR, f"{uid}_{task.msg_id}")
+    # Stays "interrupted" when the bot is stopped or restarted: the task is then kept in
+    # MongoDB and continues on the next start. Only a finish, a real failure, or the USER
+    # cancelling it removes the task.
+    outcome = "interrupted"
     try:
         async with MANAGER.slot(uid):
             task.start()
-            if time.time() - task.created > 600:    # waited long in a big queue: refresh the file reference
-                try:
-                    fresh = await client.get_messages(task.chat_id, msg.id)
-                    media = fresh.document or fresh.video or fresh.audio or media
-                except Exception as e:
-                    logger.warning(f"could not refresh message {msg.id}: {e!r}")
+            if MANAGER.shutting_down:       # a slot freed up while the bot is stopping: do not start new work
+                return
+            await task_store.mark_running(task.key)
+            msg = task.message
+            # restored after a restart, or waited long in a big queue: get a fresh file reference
+            if msg is None or time.time() - task.created > 600:
+                fresh = await fetch_message(client, task.chat_id, task.msg_id, tries=3 if msg is None else 1)
+                if fresh is not None:
+                    msg = fresh
+            if msg is None:
+                raise RuntimeError("the original file message was deleted or can't be loaded")
+            media = msg.document or msg.video or msg.audio
+            if media is None:
+                raise RuntimeError("the original message has no file any more")
             settings = await get_settings(uid)
             final_name = make_name(msg, media, settings)
             task.name = final_name
@@ -397,17 +470,106 @@ async def run_task(client, task):
             outcome = "done"
 
     except asyncio.CancelledError:
-        outcome = "cancelled"
+        # cancel() is only called by user actions; anything else is the bot shutting down
+        outcome = "cancelled" if task.user_cancelled else "interrupted"
     except Exception as e:
-        logger.error(f"task {task.id} failed: {e!r}")
-        task.error = str(e)[:150]
-        await safe_send(client, task.chat_id, f"❌ <b>{escape(task.name)}</b> failed\n<code>{escape(task.error)}</code>",
-                        parse_mode=ParseMode.HTML)
+        if MANAGER.shutting_down:
+            outcome = "interrupted"         # connection closed by the shutdown, not a real failure
+        else:
+            outcome = "failed"
+            logger.error(f"task {task.id} failed: {e!r}")
+            task.error = str(e)[:150]
+            await safe_send(client, task.chat_id, f"❌ <b>{escape(task.name)}</b> failed\n<code>{escape(task.error)}</code>",
+                            parse_mode=ParseMode.HTML)
     finally:
-        shutil.rmtree(work_dir, ignore_errors=True)
-        stats = MANAGER.finish(task, outcome)
-        if stats and not task.silent:
-            await safe_send(
-                client, task.chat_id,
-                f"✅ <b>All tasks finished</b>\n\nDone: {stats['done']}   Failed: {stats['failed']}   Cancelled: {stats['cancelled']}",
-                parse_mode=ParseMode.HTML)
+        if outcome == "interrupted":
+            # keep the MongoDB record AND the partial download: the task continues after the restart
+            logger.info(f"task {task.key} interrupted by shutdown, kept for resume")
+        else:
+            shutil.rmtree(work_dir, ignore_errors=True)
+            await task_store.remove(task.key)
+            stats = MANAGER.finish(task, outcome)
+            if stats:
+                await task_store.clear_stats(uid)
+            else:
+                await task_store.save_stats(uid, MANAGER.stats.get(uid))
+            if stats and not task.silent:
+                await safe_send(
+                    client, task.chat_id,
+                    f"✅ <b>All tasks finished</b>\n\nDone: {stats['done']}   Failed: {stats['failed']}   Cancelled: {stats['cancelled']}",
+                    parse_mode=ParseMode.HTML)
+
+
+# -------------------------------------------------------------
+# RESUME AFTER A RESTART / REDEPLOY
+# -------------------------------------------------------------
+async def resume_tasks(client):
+    """Called once when the bot starts: queue again everything the last run did not finish,
+    in the original order. Nothing is stopped except by the user's own commands."""
+    try:
+        await _resume_tasks(client)
+    except Exception:
+        logger.exception("resuming saved tasks failed")
+
+
+async def _resume_tasks(client):
+    if not RESUME_TASKS:
+        return
+    docs = await task_store.load_all()
+    if docs is None:                    # database not readable: change nothing, delete nothing
+        return
+
+    keep, dropped = [], []
+    for d in docs:
+        # only a task that was RUNNING when the bot died counts as an attempt (queued ones are innocent)
+        d["attempts"] = int(d.get("attempts", 0)) + (1 if d.get("running") else 0)
+        (dropped if d["attempts"] > MAX_RESUME_ATTEMPTS else keep).append(d)
+    await task_store.count_attempt([d["_id"] for d in keep if d.get("running")])
+    for d in dropped:
+        await task_store.remove(d["_id"])
+
+    # delete leftover folders that belong to no saved task (keeps the disk from filling up)
+    valid = {f"{d['user_id']}_{d['msg_id']}" for d in keep}
+    if os.path.isdir(DOWNLOAD_DIR):
+        for entry in os.listdir(DOWNLOAD_DIR):
+            if entry not in valid:
+                shutil.rmtree(os.path.join(DOWNLOAD_DIR, entry), ignore_errors=True)
+
+    saved_stats = await task_store.load_stats()
+    by_user = {}
+    for d in keep:
+        by_user.setdefault(d["user_id"], []).append(d)
+
+    for uid, items in by_user.items():
+        await seed_peer(client, uid, next((d.get("access_hash") for d in items if d.get("access_hash")), None))
+        st = Counter(saved_stats.get(uid) or {})
+        st["total"] = max(st["total"], len(items))
+        MANAGER.stats[uid] = st
+        for d in items:                                   # already sorted by "seq"
+            t = MANAGER.restore(uid, d.get("user_name") or "User", d["chat_id"], d["msg_id"], d.get("name") or "file")
+            t.aio_task = asyncio.create_task(run_task(client, t))
+
+    total = sum(len(v) for v in by_user.values())
+    if total or dropped:
+        logger.info(f"resumed {total} task(s) for {len(by_user)} user(s), dropped {len(dropped)}")
+
+    for uid, items in by_user.items():
+        await safe_send(
+            client, uid,
+            f"♻️ <b>Bot restarted</b>\n\nYour {len(items)} unfinished file{'s' if len(items) > 1 else ''} "
+            "will continue from where they stopped.\nSend /tasks to see the progress.",
+            parse_mode=ParseMode.HTML)
+        await asyncio.sleep(0.1)
+
+    gone = {}
+    for d in dropped:
+        gone.setdefault(d["user_id"], []).append(d.get("name") or "file")
+    for uid, names in gone.items():
+        shown = "\n".join(f"• <code>{escape(n[:60])}</code>" for n in names[:5])
+        more = f"\n…and {len(names) - 5} more" if len(names) > 5 else ""
+        await safe_send(
+            client, uid,
+            f"⚠️ <b>{len(names)} task(s) were dropped</b>: they were running every time the bot "
+            f"crashed ({MAX_RESUME_ATTEMPTS + 1} times).\n{shown}{more}\n\nPlease send them again.",
+            parse_mode=ParseMode.HTML)
+        await asyncio.sleep(0.1)
