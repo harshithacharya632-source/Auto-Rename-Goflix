@@ -10,7 +10,7 @@ from config import Config
 from aiohttp import web
 from route import web_server
 import pyrogram.utils
-from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton
+from pyrogram.types import InlineKeyboardMarkup, InlineKeyboardButton, BotCommand, BotCommandScopeChat
 # ----------------------------------------
 # 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
 # 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
@@ -23,6 +23,51 @@ pyrogram.utils.MIN_CHANNEL_ID = -1007852516352   # accepts new channel IDs (-100
 # 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
 # --
 PORT = Config.PORT
+
+USER_COMMANDS = [
+    ("start", "Start the bot"),
+    ("settings", "Open settings (prefix, suffix, thumbnail...)"),
+    ("done", "Start renaming the files you sent"),
+    ("tasks", "Show running tasks"),
+    ("clearlist", "Cancel all tasks and clear the list"),
+    ("setprefix", "Set prefix for file names"),
+    ("setsuffix", "Set suffix for file names"),
+    ("removeword", "Add words to remove from file names"),
+    ("words", "Show your remove-words list"),
+    ("delword", "Delete one remove-word"),
+    ("clear", "Clear prefix and suffix"),
+    ("metadata", "Metadata on / off"),
+    ("set_caption", "Set a custom caption"),
+    ("see_caption", "View your caption"),
+    ("del_caption", "Delete your caption"),
+    ("view_thumb", "View your thumbnail"),
+    ("del_thumb", "Delete your thumbnail"),
+    ("setdump", "Set your dump channel"),
+    ("seedump", "View your dump channel"),
+    ("deldump", "Remove your dump channel"),
+    ("myplan", "Check your plan"),
+    ("plan", "See premium plans"),
+    ("tutorial", "How to rename"),
+    ("leaderboard", "Top users"),
+]
+
+ADMIN_COMMANDS = [
+    ("stats", "Bot stats"),
+    ("broadcast", "Broadcast a message (reply to it)"),
+    ("ban", "Ban a user"),
+    ("unban", "Unban a user"),
+    ("banned", "List banned users"),
+    ("add_premium", "Add premium to a user"),
+    ("remove_premium", "Remove premium from a user"),
+    ("premium_users", "List premium users"),
+    ("restart", "Restart the bot"),
+    ("add_admin", "Add an admin"),
+    ("deladmin", "Remove an admin"),
+    ("admins", "List admins"),
+    ("fsub_mode", "Force-sub mode"),
+    ("verify_settings", "Verification settings"),
+]
+
 # ----------------------------------------
 # 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
 # 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
@@ -75,6 +120,19 @@ class Bot(Client):
             await app.setup()
             await web.TCPSite(app, "0.0.0.0", PORT).start()
         print(f"{me.first_name} Is Started.....✨️")
+
+        # command menu shown next to the message box (the "Menu" button)
+        try:
+            await self.set_bot_commands([BotCommand(c, d) for c, d in USER_COMMANDS])
+            try:
+                await self.set_bot_commands(
+                    [BotCommand(c, d) for c, d in USER_COMMANDS + ADMIN_COMMANDS],
+                    scope=BotCommandScopeChat(chat_id=Config.OWNER_ID),
+                )
+            except Exception as e:
+                print(f"Owner command menu not set (open the bot once as owner): {e}")
+        except Exception as e:
+            print(f"Failed to set bot commands: {e}")
         uptime_seconds = int(time.time() - self.start_time)
         uptime_string = str(timedelta(seconds=uptime_seconds))
         for chat_id in [Config.LOG_CHANNEL, Config.SUPPORT_CHAT]:
@@ -102,8 +160,5 @@ class Bot(Client):
         await super().stop()
 
 Bot().run()
-# ----------------------------------------
-# 𝐌𝐀𝐃𝐄 𝐁𝐘 𝐀𝐁𝐇𝐈
-# 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
-# 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
+
 # --
