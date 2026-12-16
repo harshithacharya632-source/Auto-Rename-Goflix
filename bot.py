@@ -30,6 +30,7 @@ USER_COMMANDS = [
     ("done", "Start renaming the files you sent"),
     ("tasks", "Show running tasks"),
     ("clearlist", "Cancel all tasks and clear the list"),
+    ("allclear", "Cancel everything and start fresh"),
     ("setprefix", "Set prefix for file names"),
     ("setsuffix", "Set suffix for file names"),
     ("removeword", "Add words to remove from file names"),
@@ -160,5 +161,3 @@ class Bot(Client):
         await super().stop()
 
 Bot().run()
-
-# --
