@@ -36,7 +36,7 @@ class Config(object):
     # queue / speed settings
     MAX_PARALLEL_TASKS = int(os.environ.get("MAX_PARALLEL_TASKS", "2"))      # tasks running at once per user
     MAX_QUEUE_FILES = int(os.environ.get("MAX_QUEUE_FILES", "0"))            # files per user queue, 0 = unlimited
-    MAX_GLOBAL_TASKS = int(os.environ.get("MAX_GLOBAL_TASKS", "2"))          # tasks running at once for all users
+    MAX_GLOBAL_TASKS = int(os.environ.get("MAX_GLOBAL_TASKS", "100"))          # tasks running at once for all users
     DOWNLOAD_WORKERS = int(os.environ.get("DOWNLOAD_WORKERS", "6"))         # parallel streams per download
     UPLOAD_WORKERS = int(os.environ.get("UPLOAD_WORKERS", "12"))             # parallel parts per upload
     TRANSFER_CONNECTIONS = int(os.environ.get("TRANSFER_CONNECTIONS", "6"))  # connections to Telegram shared by all downloads and uploads
