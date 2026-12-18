@@ -512,6 +512,85 @@ async def task_buttons(client, query: CallbackQuery):
 
 
 # -------------------------------------------------------------
+# DOWNLOAD that never hands back a half-finished file
+# -------------------------------------------------------------
+DL_ATTEMPTS = int(getattr(Config, "DOWNLOAD_ATTEMPTS", 5))      # fast downloads (each one resumes the last)
+DL_FALLBACK_ATTEMPTS = 3                                         # normal single-stream downloads
+
+
+def _media_of(m):
+    return m.document or m.video or m.audio
+
+
+def _remove_partial(path):
+    for f in (path, path + ".parts", path + ".parts.tmp", path + ".temp"):
+        try:
+            os.remove(f)
+        except OSError:
+            pass
+
+
+async def download_file(client, task, msg, media, path, pyro):
+    """
+    Download one file and return the path of a COMPLETE copy, or raise.
+
+    1. The fast parallel download, tried up to DL_ATTEMPTS times. It is resumable: blocks that
+       are already on disk are kept, so every retry only fetches what is still missing instead
+       of starting a 2 GB file again. Between tries the message is reloaded, which also gives
+       a fresh file reference in case the old one expired.
+    2. Only if that keeps failing: Pyrogram's normal download. It starts from zero, so the
+       half-filled file of step 1 is deleted first. It is never trusted: the size on disk must
+       match what Telegram says, and a download that returned nothing counts as a failure.
+    """
+    size = int(media.file_size or 0)
+
+    # ---------- 1. fast parallel download ----------
+    for attempt in range(1, DL_ATTEMPTS + 1):
+        task.update(0)                  # fast_download counts the blocks it already has again
+        try:
+            await fast_download(client, media, path, task.add, DL_WORKERS)
+            return path
+        except ValueError as e:         # e.g. unknown file size: trying again will not change that
+            logger.warning(f"fast download not possible ({e!r}), using normal download")
+            break
+        except Exception as e:
+            logger.warning(f"fast download attempt {attempt}/{DL_ATTEMPTS} failed: {e!r}")
+        if attempt < DL_ATTEMPTS:
+            await asyncio.sleep(min(5 * attempt, 30))
+            fresh = await fetch_message(client, task.chat_id, task.msg_id, tries=1)
+            if fresh is not None:
+                msg, media = fresh, _media_of(fresh)
+
+    # ---------- 2. last resort: the normal download ----------
+    task.set_stage("Download", size, f"{pyro} (normal)")
+
+    async def dl_progress(current, total):
+        task.update(current)
+
+    got = 0
+    for attempt in range(1, DL_FALLBACK_ATTEMPTS + 1):
+        _remove_partial(path)           # never reuse the pre-allocated file of the fast attempt
+        task.update(0)
+        out = None
+        try:
+            out = await client.download_media(msg, file_name=path, progress=dl_progress)
+        except Exception as e:
+            logger.warning(f"normal download attempt {attempt}/{DL_FALLBACK_ATTEMPTS} failed: {e!r}")
+        got = os.path.getsize(out) if out and os.path.isfile(out) else 0
+        if got > 0 and (not size or got == size):
+            return out
+        logger.warning(f"normal download attempt {attempt}/{DL_FALLBACK_ATTEMPTS} incomplete: {got}/{size} bytes")
+        if attempt < DL_FALLBACK_ATTEMPTS:
+            await asyncio.sleep(5 * attempt)
+            fresh = await fetch_message(client, task.chat_id, task.msg_id, tries=1)
+            if fresh is not None:
+                msg = fresh
+
+    _remove_partial(path)
+    raise IOError(f"incomplete download ({got}/{size} bytes) after several tries, please send the file again")
+
+
+# -------------------------------------------------------------
 # ONE TASK:  Download -> Metadata -> Upload (+ dump channel)
 # -------------------------------------------------------------
 async def run_task(client, task):
@@ -546,21 +625,9 @@ async def run_task(client, task):
             path = os.path.join(work_dir, final_name)
             pyro = f"Pyrogram v{pyrogram.__version__}"
 
-            # ---------- 1. DOWNLOAD (parallel) ----------
+            # ---------- 1. DOWNLOAD (parallel, retried, always verified) ----------
             task.set_stage("Download", media.file_size, f"{pyro} ({DL_WORKERS}x parallel)")
-            try:
-                await fast_download(client, media, path, task.add, DL_WORKERS)
-            except Exception as e:
-                logger.warning(f"fast download failed ({e!r}), using normal download")
-                task.set_stage("Download", media.file_size, f"{pyro} (normal)")
-
-                async def dl_progress(current, total):
-                    task.update(current)
-
-                out = await client.download_media(msg, file_name=path, progress=dl_progress)
-                path = out or path
-                if os.path.getsize(path) != media.file_size:
-                    raise IOError("incomplete download")
+            path = await download_file(client, task, msg, media, path, pyro)
 
             size = os.path.getsize(path)
             info = await probe(path)
