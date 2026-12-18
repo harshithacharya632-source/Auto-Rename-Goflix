@@ -25,10 +25,11 @@ import inspect
 import logging
 import math
 import os
+import time
 from pathlib import PurePath
 
 from pyrogram import raw
-from pyrogram.errors import AuthBytesInvalid, FloodWait
+from pyrogram.errors import AuthBytesInvalid, FloodWait, RPCError
 from pyrogram.session import Auth, Session
 
 from config import Config
@@ -40,6 +41,8 @@ BIG_FILE = 10 * 1024 * 1024         # Telegram's own "big file" line; smaller fi
 PER_CONNECTION = 4                  # requests allowed in flight on one connection
 START_TIMEOUT = 45                  # seconds to open one connection before giving up on it
 PART_RETRIES = 6
+PENALTY_SECONDS = 20                # a connection that just failed or hung is skipped for this long
+SLOW_CALL = 10                      # a request cancelled after this many seconds means a hung connection
 
 
 # -------------------------------------------------------------
@@ -60,6 +63,8 @@ class MediaPool:
         self.dc_id = dc_id
         self.sessions = list(sessions)
         self._busy = {id(s): 0 for s in self.sessions}
+        self._bad_until = {id(s): 0.0 for s in self.sessions}
+        self._turn = 0
         self._gate = asyncio.Semaphore(max(1, len(self.sessions) * per_connection))
 
     @property
@@ -72,14 +77,39 @@ class MediaPool:
     async def stop(self):
         await asyncio.gather(*(s.stop() for s in self.sessions), return_exceptions=True)
 
+    def _pick(self):
+        """
+        The connection with the fewest requests running, skipping ones that just failed.
+        Ties are shared out in turn. With "always the first one", the last blocks of a
+        download (only 1-2 requests left, every connection idle) would all go to the same
+        connection, and if that one is hung every retry would hit it again.
+        """
+        now = time.monotonic()
+        usable = [s for s in self.sessions if self._bad_until[id(s)] <= now] or self.sessions
+        least = min(self._busy[id(s)] for s in usable)
+        ties = [s for s in usable if self._busy[id(s)] == least]
+        self._turn += 1
+        return ties[self._turn % len(ties)]
+
     async def invoke(self, query, *args, **kwargs):
         async with self._gate:
-            session = min(self.sessions, key=lambda s: self._busy[id(s)])
-            self._busy[id(session)] += 1
+            session = self._pick()
+            sid = id(session)
+            self._busy[sid] += 1
+            started = time.monotonic()
             try:
                 return await session.invoke(query, *args, **kwargs)
+            except RPCError:
+                raise                       # Telegram answered, so the connection itself is fine
+            except asyncio.CancelledError:
+                if time.monotonic() - started >= SLOW_CALL:     # gave up on a hung request
+                    self._bad_until[sid] = time.monotonic() + PENALTY_SECONDS
+                raise
+            except Exception:
+                self._bad_until[sid] = time.monotonic() + PENALTY_SECONDS
+                raise
             finally:
-                self._busy[id(session)] -= 1
+                self._busy[sid] -= 1
 
 
 async def _start_session(session):
