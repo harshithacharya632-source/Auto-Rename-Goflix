@@ -7,6 +7,7 @@ import time
 from pyrogram.errors import FloodWait
 from pyrogram.file_id import FileId
 
+from config import Config
 from helper.fast_transfer import get_pool
 
 logger = logging.getLogger(__name__)
@@ -14,6 +15,7 @@ logger = logging.getLogger(__name__)
 CHUNK = 1024 * 1024      # Telegram get_file chunk used by Pyrogram
 BLOCK = 4                # chunks per work item (4 MB)
 BLOCK_RETRIES = 8        # tries in a row WITHOUT any progress before a block gives up
+STALL_TIMEOUT = float(getattr(Config, "DOWNLOAD_STALL_TIMEOUT", 30))   # no data for this long = connection is hung
 
 
 def _write_at(path, data, pos):
@@ -145,17 +147,33 @@ async def fast_download(client, media, path, on_bytes, workers=16):
         while done < count:
             before = done
             try:
-                async for chunk in client.get_file(fid, size, limit=count - done, offset=start + done):
-                    idx = start + done
-                    expected = min(CHUNK, size - idx * CHUNK)
-                    if len(chunk) != expected:
-                        # a short chunk in the middle of the file would leave a hole that nothing
-                        # notices: treat it as a failed read and ask for the same chunk again
-                        raise ConnectionError(f"bad chunk {idx}: got {len(chunk)} of {expected} bytes")
-                    await loop.run_in_executor(None, _write_at, path, chunk, idx * CHUNK)
-                    done += 1
-                    got += len(chunk)
-                    on_bytes(len(chunk))
+                stream = client.get_file(fid, size, limit=count - done, offset=start + done)
+                try:
+                    while True:
+                        try:
+                            # Pyrogram waits ~90 s on a hung connection before it gives up, and the last
+                            # blocks of a download would sit there. Give up after STALL_TIMEOUT instead
+                            # and ask again, which goes to a different connection.
+                            chunk = await asyncio.wait_for(stream.__anext__(), STALL_TIMEOUT)
+                        except StopAsyncIteration:
+                            break
+                        except asyncio.TimeoutError:
+                            raise ConnectionError(f"no data for {STALL_TIMEOUT:.0f}s")
+                        idx = start + done
+                        expected = min(CHUNK, size - idx * CHUNK)
+                        if len(chunk) != expected:
+                            # a short chunk in the middle of the file would leave a hole that nothing
+                            # notices: treat it as a failed read and ask for the same chunk again
+                            raise ConnectionError(f"bad chunk {idx}: got {len(chunk)} of {expected} bytes")
+                        await loop.run_in_executor(None, _write_at, path, chunk, idx * CHUNK)
+                        done += 1
+                        got += len(chunk)
+                        on_bytes(len(chunk))
+                finally:
+                    try:
+                        await stream.aclose()
+                    except Exception:
+                        pass
                 if done < count:
                     # Pyrogram 2.0.80 hides network errors inside get_file and just stops the
                     # stream, so a stream that ends early means the connection dropped
