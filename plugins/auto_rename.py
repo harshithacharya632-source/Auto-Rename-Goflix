@@ -53,6 +53,8 @@ big_files = defaultdict(list)   # files over the limit, waiting to be sent back 
 big_last = {}                   # when the last big file of each user arrived
 big_task = {}
 big_sent = set()                # users whose "files detected" message must move below the files just sent back
+BIG_DELETE_AFTER = 180          # seconds the files sent back stay in the chat (3 minutes), then they are deleted
+_bg = set()                     # keeps background delete jobs alive until they finish
 BIG_QUIET = 2.5                # seconds without a new big file before they are sent back
 panel_message = {}         # last /tasks panel of each user, so it can be erased
 _thumb_cache = {}
@@ -211,8 +213,8 @@ def build_panel(uid):
 # -------------------------------------------------------------
 # FILE DETECTION
 # -------------------------------------------------------------
-async def send_detect_message(uid):
-    await asyncio.sleep(2.5)
+async def send_detect_message(uid, delay=2.5):
+    await asyncio.sleep(delay)
     bt = big_task.get(uid)
     if bt and not bt.done():                        # big files are being sent back: this message comes after them
         await asyncio.wait({bt})
@@ -260,6 +262,24 @@ async def send_one_back(client, m):
                            parse_mode=ParseMode.HTML)
 
 
+async def delete_later(client, chat_id, ids, delay):
+    """Deletes the files sent back (and the note under them) after `delay` seconds."""
+    try:
+        await asyncio.sleep(delay)
+        for i in range(0, len(ids), 100):           # Telegram deletes up to 100 messages per call
+            chunk = ids[i:i + 100]
+            for _ in range(3):
+                try:
+                    await client.delete_messages(chat_id, chunk)
+                    break
+                except FloodWait as e:
+                    await asyncio.sleep(e.value + 1)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.warning(f"could not delete the files sent back: {e!r}")
+
+
 async def send_back_big(client, uid):
     """Files above the limit can't be renamed. Once the user has stopped sending, every one of them
     goes back to the same chat with a message, then one line says how many were skipped."""
@@ -271,19 +291,38 @@ async def send_back_big(client, uid):
             if not batch:
                 big_last.pop(uid, None)
                 return
+            ids = []                                # messages to delete after BIG_DELETE_AFTER seconds
             for m in batch:
-                await send_one_back(client, m)
+                back = await send_one_back(client, m)
+                if getattr(back, "id", None):
+                    ids.append(back.id)
                 await asyncio.sleep(0.4)            # gentle on Telegram's flood limits
             n = len(batch)
-            await safe_send(
+            one = n == 1
+            mins = max(1, BIG_DELETE_AFTER // 60)
+            note = await safe_send(
                 client, batch[0].chat.id,
                 "⚠️ <b>I am not able to rename 2GB+ files</b>\n"
-                f"{n} file{' is' if n == 1 else 's are'} over 2GB and not added to the rename list. "
-                f"I sent {'it' if n == 1 else 'them'} back above.",
+                f"{n} file{' is' if one else 's are'} over 2GB and not added to the rename list. "
+                f"I sent {'it' if one else 'them'} back above.\n\n"
+                "📤 Files over 2GB are not supported here. Please use another 4GB rename bot: "
+                f"forward {'it' if one else 'them'} there within "
+                f"<b>{mins} minute{'' if mins == 1 else 's'}</b>. {'It' if one else 'They'} will be deleted after that.",
                 parse_mode=ParseMode.HTML)
+            if getattr(note, "id", None):
+                ids.append(note.id)
+            if ids:
+                job = asyncio.create_task(delete_later(client, batch[0].chat.id, ids, BIG_DELETE_AFTER))
+                _bg.add(job)
+                job.add_done_callback(_bg.discard)
             big_sent.add(uid)
             if not big_files.get(uid):              # nothing new came while sending: finished
                 big_last.pop(uid, None)
+                if user_file_list.get(uid) and detect_message.get(uid):
+                    # the old "files detected" message is now above the files sent back: post it again below them
+                    if uid in detect_task:
+                        detect_task[uid].cancel()
+                    detect_task[uid] = asyncio.create_task(send_detect_message(uid, delay=0.5))
                 return
     except asyncio.CancelledError:
         raise
@@ -330,9 +369,14 @@ async def start_queue(client, message: Message):
         room = len(files)                       # unlimited
     batch, rest = files[:room], files[room:]
     user_file_list[uid] = rest
-    detect_message.pop(uid, None)
     if uid in detect_task:
         detect_task.pop(uid).cancel()
+    old = detect_message.pop(uid, None)         # the "files detected" message is not needed any more
+    if old:
+        try:
+            await old.delete()
+        except Exception as e:
+            logger.info(f"could not delete the detected message: {e!r}")
 
     name = message.from_user.first_name or "User"
 
