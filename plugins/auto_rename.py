@@ -26,7 +26,7 @@ from helper.media import (
     apply_metadata, build_caption, load_meta, make_thumb, probe,
 )
 from helper.settings import PENDING, get_settings
-from helper.tasks import MANAGER, render_panel
+from helper.tasks import MANAGER, fmt_size, render_panel
 
 logger = logging.getLogger(__name__)
 
@@ -37,7 +37,7 @@ MAX_QUEUE = int(getattr(Config, "MAX_QUEUE_FILES", 0))        # 0 = unlimited
 PARALLEL = int(getattr(Config, "MAX_PARALLEL_TASKS", 2))
 GLOBAL_LIMIT = int(getattr(Config, "MAX_GLOBAL_TASKS", 6))
 DL_WORKERS = int(getattr(Config, "DOWNLOAD_WORKERS", 16))
-MAX_FILE_SIZE = 2 * 1024 * 1024 * 1024  # 2GB
+MAX_FILE_SIZE = 2000 * 1024 * 1024      # 2GB: Telegram's upload limit for a bot is 2000 MiB, bigger files fail at upload
 RESUME_TASKS = bool(getattr(Config, "RESUME_TASKS", True))
 MAX_RESUME_ATTEMPTS = int(getattr(Config, "MAX_RESUME_ATTEMPTS", 5))
 
@@ -49,7 +49,11 @@ THUMB_DIR = os.path.abspath("thumbs")
 user_file_list = defaultdict(list)
 detect_message = {}
 detect_task = {}
-panel_message = {}          # last /tasks panel of each user, so it can be erased
+big_files = defaultdict(list)   # files over the limit, waiting to be sent back to the user
+big_last = {}                   # when the last big file of each user arrived
+big_task = {}
+BIG_QUIET = 2.5                 # seconds without a new big file before they are sent back
+panel_message = {}         # last /tasks panel of each user, so it can be erased
 _thumb_cache = {}
 _thumb_locks = {}
 
@@ -224,12 +228,59 @@ async def send_detect_message(uid):
         pass
 
 
+async def send_one_back(client, m):
+    """Sends one big file back to the user (by reference, nothing is uploaded again)."""
+    media = m.document or m.video or m.audio
+    caption = f"⚠️ <b>I am not able to rename 2GB+ files</b>\nSize: {fmt_size(media.file_size)}"
+    for _ in range(3):
+        try:
+            return await m.copy(m.chat.id, caption=caption, parse_mode=ParseMode.HTML)
+        except FloodWait as e:
+            await asyncio.sleep(e.value + 1)
+        except Exception as e:
+            logger.warning(f"could not send a big file back, sending a text instead: {e!r}")
+            break
+    name = escape(media.file_name or "file")
+    return await safe_send(client, m.chat.id, f"{caption}\n<code>{name}</code>", parse_mode=ParseMode.HTML)
+
+
+async def send_back_big(client, uid):
+    """Files above the limit can't be renamed. Once the user has stopped sending, every one of them
+    goes back to the same chat with a message, then one line says how many were skipped."""
+    try:
+        while True:
+            while time.time() - big_last.get(uid, 0) < BIG_QUIET:
+                await asyncio.sleep(0.5)
+            batch = big_files.pop(uid, [])
+            if not batch:
+                big_last.pop(uid, None)
+                return
+            for m in batch:
+                await send_one_back(client, m)
+                await asyncio.sleep(0.4)            # gentle on Telegram's flood limits
+            n = len(batch)
+            await safe_send(
+                client, batch[0].chat.id,
+                f"⚠️ <b>{n} file{' is' if n == 1 else 's are'} over 2GB</b> and not added to the rename list.\n"
+                "I sent back the file" + ("" if n == 1 else "s") + " above.",
+                parse_mode=ParseMode.HTML)
+    except asyncio.CancelledError:
+        raise
+    except Exception as e:
+        logger.warning(f"sending big files back failed: {e!r}")
+
+
 @Client.on_message(filters.private & (filters.document | filters.video | filters.audio))
 async def rename_files(client, message: Message):
     uid = message.from_user.id
     media = message.document or message.video or message.audio
     if media.file_size > MAX_FILE_SIZE:
-        return await message.reply_text("⚠️ Files over 2GB are not supported.")
+        big_files[uid].append(message)
+        big_last[uid] = time.time()
+        task = big_task.get(uid)
+        if task is None or task.done():
+            big_task[uid] = asyncio.create_task(send_back_big(client, uid))
+        return
     if MAX_QUEUE and len(user_file_list[uid]) + len(MANAGER.active(uid)) >= MAX_QUEUE:
         return await message.reply_text(f"❌ Maximum {MAX_QUEUE} files in queue.")
     user_file_list[uid].append(message)
@@ -313,6 +364,10 @@ async def clear_list(client, message: Message):
     detect_message.pop(uid, None)
     if uid in detect_task:
         detect_task.pop(uid).cancel()
+    big_files.pop(uid, None)
+    big_last.pop(uid, None)
+    if uid in big_task:
+        big_task.pop(uid).cancel()
     for t in MANAGER.active(uid):
         t.cancel()
     await task_store.remove_user(uid)           # the user asked for this, so it must not come back after a restart
@@ -334,6 +389,10 @@ async def all_clear(client, message: Message):
     detect_message.pop(uid, None)
     if uid in detect_task:
         detect_task.pop(uid).cancel()
+    big_files.pop(uid, None)
+    big_last.pop(uid, None)
+    if uid in big_task:
+        big_task.pop(uid).cancel()
     PENDING.pop(uid, None)
     _thumb_cache.pop(uid, None)
 
