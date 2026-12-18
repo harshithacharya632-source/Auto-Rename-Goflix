@@ -52,7 +52,8 @@ detect_task = {}
 big_files = defaultdict(list)   # files over the limit, waiting to be sent back to the user
 big_last = {}                   # when the last big file of each user arrived
 big_task = {}
-BIG_QUIET = 2.5                 # seconds without a new big file before they are sent back
+big_sent = set()                # users whose "files detected" message must move below the files just sent back
+BIG_QUIET = 2.5                # seconds without a new big file before they are sent back
 panel_message = {}         # last /tasks panel of each user, so it can be erased
 _thumb_cache = {}
 _thumb_locks = {}
@@ -212,16 +213,31 @@ def build_panel(uid):
 # -------------------------------------------------------------
 async def send_detect_message(uid):
     await asyncio.sleep(2.5)
+    bt = big_task.get(uid)
+    if bt and not bt.done():                        # big files are being sent back: this message comes after them
+        await asyncio.wait({bt})
     files = user_file_list.get(uid, [])
     if not files:
         return
     total = len(files)
-    text = f"📂 {total} file{'s' if total > 1 else ''} detected\n\nSend /done to begin"
+    text = (
+        f"📂 <b>{total} file{'s' if total > 1 else ''} detected</b>\n\n"
+        + ("I will rename all these files one by one on my server.\n" if total > 1
+           else "I will rename this file on my server.\n")
+        + "Just send /done to start.\n\n"
+        "➕ After /done you can add more files too."
+    )
     try:
+        if uid in big_sent and detect_message.get(uid):     # files were sent back after the old message: move it down
+            try:
+                await detect_message.pop(uid).delete()
+            except Exception:
+                pass
+        big_sent.discard(uid)
         if detect_message.get(uid):
-            await detect_message[uid].edit_text(text)
+            await detect_message[uid].edit_text(text, parse_mode=ParseMode.HTML)
         else:
-            detect_message[uid] = await files[-1].reply_text(text)
+            detect_message[uid] = await files[-1].reply_text(text, parse_mode=ParseMode.HTML)
     except FloodWait as e:
         await asyncio.sleep(e.value + 1)
     except Exception:
@@ -229,19 +245,19 @@ async def send_detect_message(uid):
 
 
 async def send_one_back(client, m):
-    """Sends one big file back to the user (by reference, nothing is uploaded again)."""
+    """Sends one big file back to the user exactly as it was sent: same caption, nothing is uploaded again."""
     media = m.document or m.video or m.audio
-    caption = f"⚠️ <b>I am not able to rename 2GB+ files</b>\nSize: {fmt_size(media.file_size)}"
     for _ in range(3):
         try:
-            return await m.copy(m.chat.id, caption=caption, parse_mode=ParseMode.HTML)
+            return await m.copy(m.chat.id)          # no caption given = the original caption is kept
         except FloodWait as e:
             await asyncio.sleep(e.value + 1)
         except Exception as e:
             logger.warning(f"could not send a big file back, sending a text instead: {e!r}")
             break
     name = escape(media.file_name or "file")
-    return await safe_send(client, m.chat.id, f"{caption}\n<code>{name}</code>", parse_mode=ParseMode.HTML)
+    return await safe_send(client, m.chat.id, f"⚠️ <code>{name}</code>\nSize: {fmt_size(media.file_size)}",
+                           parse_mode=ParseMode.HTML)
 
 
 async def send_back_big(client, uid):
@@ -261,9 +277,14 @@ async def send_back_big(client, uid):
             n = len(batch)
             await safe_send(
                 client, batch[0].chat.id,
-                f"⚠️ <b>{n} file{' is' if n == 1 else 's are'} over 2GB</b> and not added to the rename list.\n"
-                "I sent back the file" + ("" if n == 1 else "s") + " above.",
+                "⚠️ <b>I am not able to rename 2GB+ files</b>\n"
+                f"{n} file{' is' if n == 1 else 's are'} over 2GB and not added to the rename list. "
+                f"I sent {'it' if n == 1 else 'them'} back above.",
                 parse_mode=ParseMode.HTML)
+            big_sent.add(uid)
+            if not big_files.get(uid):              # nothing new came while sending: finished
+                big_last.pop(uid, None)
+                return
     except asyncio.CancelledError:
         raise
     except Exception as e:
@@ -368,6 +389,7 @@ async def clear_list(client, message: Message):
     big_last.pop(uid, None)
     if uid in big_task:
         big_task.pop(uid).cancel()
+    big_sent.discard(uid)
     for t in MANAGER.active(uid):
         t.cancel()
     await task_store.remove_user(uid)           # the user asked for this, so it must not come back after a restart
@@ -393,6 +415,7 @@ async def all_clear(client, message: Message):
     big_last.pop(uid, None)
     if uid in big_task:
         big_task.pop(uid).cancel()
+    big_sent.discard(uid)
     PENDING.pop(uid, None)
     _thumb_cache.pop(uid, None)
 
