@@ -13,6 +13,7 @@ logger = logging.getLogger(__name__)
 
 CHUNK = 1024 * 1024      # Telegram get_file chunk used by Pyrogram
 BLOCK = 4                # chunks per work item (4 MB)
+BLOCK_RETRIES = 8        # tries in a row WITHOUT any progress before a block gives up
 
 
 def _write_at(path, data, pos):
@@ -142,23 +143,34 @@ async def fast_download(client, media, path, on_bytes, workers=16):
         done = 0
         errors = 0
         while done < count:
+            before = done
             try:
                 async for chunk in client.get_file(fid, size, limit=count - done, offset=start + done):
-                    await loop.run_in_executor(None, _write_at, path, chunk, (start + done) * CHUNK)
+                    idx = start + done
+                    expected = min(CHUNK, size - idx * CHUNK)
+                    if len(chunk) != expected:
+                        # a short chunk in the middle of the file would leave a hole that nothing
+                        # notices: treat it as a failed read and ask for the same chunk again
+                        raise ConnectionError(f"bad chunk {idx}: got {len(chunk)} of {expected} bytes")
+                    await loop.run_in_executor(None, _write_at, path, chunk, idx * CHUNK)
                     done += 1
                     got += len(chunk)
                     on_bytes(len(chunk))
                 if done < count:
+                    # Pyrogram 2.0.80 hides network errors inside get_file and just stops the
+                    # stream, so a stream that ends early means the connection dropped
                     raise ConnectionError("short block")
             except FloodWait as e:
                 logger.warning(f"FloodWait {e.value}s while downloading, sleeping")
                 await asyncio.sleep(e.value + 1)
             except Exception as e:
+                if done > before:
+                    errors = 0              # it moved forward: a flaky connection, not a stuck block
                 errors += 1
-                if errors > 5:
+                if errors > BLOCK_RETRIES:
                     raise
-                logger.warning(f"Block {start} error ({e!r}), retry {errors}/5")
-                await asyncio.sleep(min(2 * errors, 10))
+                logger.warning(f"Block {start} error ({e!r}), retry {errors}/{BLOCK_RETRIES}")
+                await asyncio.sleep(min(2 * errors, 15))
         done_blocks.add(start)
         checkpoint()
 
