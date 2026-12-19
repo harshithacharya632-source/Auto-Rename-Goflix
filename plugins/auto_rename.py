@@ -1,6 +1,7 @@
 import asyncio
 import glob
 import logging
+import math
 import os
 import re
 import shutil
@@ -12,7 +13,7 @@ from html import escape
 import pyrogram
 from pyrogram import Client, filters, StopPropagation
 from pyrogram.enums import ParseMode
-from pyrogram.errors import FloodWait, MessageNotModified, ChatWriteForbidden, ChatAdminRequired, ChannelPrivate, PeerIdInvalid
+from pyrogram.errors import FloodWait, MessageIdInvalid, MessageNotModified, ChatWriteForbidden, ChatAdminRequired, ChannelPrivate, PeerIdInvalid
 from pyrogram.types import (
     CallbackQuery, InlineKeyboardButton, InlineKeyboardMarkup, Message,
 )
@@ -208,6 +209,58 @@ def build_panel(uid):
         rows.append(row)
     rows.append([InlineKeyboardButton("♻️ Refresh", callback_data="refresh_tasks")])
     return text, InlineKeyboardMarkup(rows)
+
+
+# -------------------------------------------------------------
+# PANEL REFRESH
+#   automatic: ONLY when a task changes stage (Download -> Metadata -> Upload -> finished)
+#   manual:    the Refresh button, at most once every REFRESH_COOLDOWN seconds
+# -------------------------------------------------------------
+PANEL_DELAY = 0.5           # short wait first, so stage changes that happen together make ONE edit
+PANEL_MIN_GAP = 3           # one user's panel is never edited more often than this (seconds)
+REFRESH_COOLDOWN = 5        # seconds between two accepted clicks on the Refresh button
+
+_panel_last_edit = {}       # uid -> when the panel was last edited
+_panel_pending = {}         # uid -> the automatic refresh that is already scheduled
+_refresh_clicked = {}       # uid -> when the last Refresh click was accepted
+_bg_tasks = set()           # keeps the scheduled refreshes alive until they finish
+
+
+def refresh_panel(uid):
+    """Asks for an automatic refresh of the user's task panel. Cheap, and safe to call from
+    anywhere as often as needed: calls that come close together are merged into one edit."""
+    if uid not in panel_message or uid in _panel_pending:
+        return
+    t = asyncio.create_task(_refresh_panel_later(uid))
+    _panel_pending[uid] = t
+    _bg_tasks.add(t)
+    t.add_done_callback(_bg_tasks.discard)
+
+
+async def _refresh_panel_later(uid):
+    msg = None
+    try:
+        wait = PANEL_MIN_GAP - (time.time() - _panel_last_edit.get(uid, 0))
+        await asyncio.sleep(max(PANEL_DELAY, wait))
+        _panel_pending.pop(uid, None)           # from here on, a new change can schedule the next refresh
+        msg = panel_message.get(uid)
+        if msg is None:
+            return
+        _panel_last_edit[uid] = time.time()
+        text, kb = build_panel(uid)
+        await msg.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+    except MessageNotModified:
+        pass
+    except FloodWait as e:                      # leave the panel alone until Telegram allows edits again
+        _panel_last_edit[uid] = time.time() + e.value
+    except MessageIdInvalid:                    # the user deleted the panel
+        if panel_message.get(uid) is msg:
+            panel_message.pop(uid, None)
+    except Exception as e:
+        logger.info(f"could not refresh the task panel: {e!r}")
+    finally:
+        if _panel_pending.get(uid) is asyncio.current_task():     # cancelled before it got to run
+            _panel_pending.pop(uid, None)
 
 
 # -------------------------------------------------------------
@@ -483,21 +536,28 @@ async def all_clear(client, message: Message):
 
 
 # -------------------------------------------------------------
-# PANEL BUTTONS  (manual refresh only, nothing edits by itself)
+# PANEL BUTTONS  (Refresh has a cooldown; the panel also refreshes itself on every stage change)
 # -------------------------------------------------------------
 @Client.on_callback_query(filters.regex(r"^(refresh_tasks|ctask_\d+)$"), group=-1)
 async def task_buttons(client, query: CallbackQuery):
     uid = query.from_user.id
     try:
         if query.data == "refresh_tasks":
-            text, kb = build_panel(uid)
-            try:
-                await query.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
-                await query.answer()
-            except MessageNotModified:
-                await query.answer("Already up to date ✅")
-            except FloodWait as e:
-                await query.answer(f"⏳ Too fast, wait {e.value}s", show_alert=True)
+            wait = REFRESH_COOLDOWN - (time.time() - _refresh_clicked.get(uid, 0))
+            if wait > 0:
+                # a small popup, not a chat message, so nothing piles up when someone taps fast
+                await query.answer(f"⏳ Don't spam! Wait {math.ceil(wait)}s and try again.")
+            else:
+                _refresh_clicked[uid] = time.time()
+                text, kb = build_panel(uid)
+                try:
+                    await query.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
+                    _panel_last_edit[uid] = time.time()
+                    await query.answer()
+                except MessageNotModified:
+                    await query.answer("Already up to date ✅")
+                except FloodWait as e:
+                    await query.answer(f"⏳ Too fast, wait {e.value}s", show_alert=True)
         else:
             task = MANAGER.get(uid, int(query.data.split("_", 1)[1]))
             if not task:
@@ -627,6 +687,7 @@ async def run_task(client, task):
 
             # ---------- 1. DOWNLOAD (parallel, retried, always verified) ----------
             task.set_stage("Download", media.file_size, f"{pyro} ({DL_WORKERS}x parallel)")
+            refresh_panel(uid)
             path = await download_file(client, task, msg, media, path, pyro)
 
             size = os.path.getsize(path)
@@ -642,6 +703,7 @@ async def run_task(client, task):
                 task.meta_status = "ON, but all fields are empty"
             else:
                 task.set_stage("Metadata", size, "FFmpeg")
+                refresh_panel(uid)
 
                 def meta_engine(name):
                     task.engine = task.meta_engine = name
@@ -666,6 +728,7 @@ async def run_task(client, task):
 
             # ---------- 4. UPLOAD ----------
             task.set_stage("Upload", size, pyro)
+            refresh_panel(uid)
 
             async def up_progress(current, total):
                 task.update(current)
@@ -750,6 +813,7 @@ async def run_task(client, task):
             shutil.rmtree(work_dir, ignore_errors=True)
             await task_store.remove(task.key)
             stats = MANAGER.finish(task, outcome)
+            refresh_panel(uid)                  # the finished task leaves the panel, the next one shows up
             if stats:
                 await task_store.clear_stats(uid)
             else:
