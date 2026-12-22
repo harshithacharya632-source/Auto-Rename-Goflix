@@ -2,6 +2,7 @@ import asyncio
 import json
 import logging
 import os
+import threading
 import time
 
 from pyrogram.errors import FloodWait
@@ -64,13 +65,17 @@ def _load_state(path, size):
         return set(), False
 
 
+_save_lock = threading.Lock()
+
+
 def _save_state(path, size, done_blocks, complete=False):
     tmp = _sidecar(path) + ".tmp"
     try:
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump({"size": size, "chunk": CHUNK, "block": BLOCK,
-                       "complete": complete, "done": sorted(done_blocks)}, f)
-        os.replace(tmp, _sidecar(path))
+        with _save_lock:
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump({"size": size, "chunk": CHUNK, "block": BLOCK,
+                           "complete": complete, "done": sorted(done_blocks)}, f)
+            os.replace(tmp, _sidecar(path))
     except OSError as e:
         logger.warning(f"could not write resume state: {e!r}")
 
@@ -142,12 +147,13 @@ async def fast_download(client, media, path, on_bytes, workers=16):
 
     last_save = 0.0
 
-    def checkpoint(force=False):
+    async def checkpoint():
         nonlocal last_save
         now = time.monotonic()
-        if force or now - last_save >= 1.0:
+        if now - last_save >= 1.0:
             last_save = now
-            _save_state(path, size, done_blocks)
+            # in a thread: on a slow disk this must not freeze the whole bot
+            await asyncio.to_thread(_save_state, path, size, set(done_blocks))
 
     async def fetch_block(start, count):
         nonlocal got
@@ -199,7 +205,7 @@ async def fast_download(client, media, path, on_bytes, workers=16):
                 logger.warning(f"Block {start} error ({e!r}), retry {errors}/{BLOCK_RETRIES}")
                 await asyncio.sleep(min(2 * errors, 15))
         done_blocks.add(start)
-        checkpoint()
+        await checkpoint()
 
     async def worker():
         while True:
@@ -217,12 +223,12 @@ async def fast_download(client, media, path, on_bytes, workers=16):
         for t in tasks:
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
-        checkpoint(force=True)          # keep every finished block for the next try
+        _save_state(path, size, done_blocks)   # keep every finished block for the next try
         raise
 
     if got != size:
         raise IOError(f"incomplete download {got}/{size}")
-    _save_state(path, size, done_blocks, complete=True)
+    await asyncio.to_thread(_save_state, path, size, done_blocks, True)
     secs = max(time.monotonic() - t0, 0.001)
     new_mb = (size - resumed) / 1048576
     print(f"[speed] download {new_mb:.0f} MB in {secs:.0f}s = {new_mb / secs:.1f} MB/s "
