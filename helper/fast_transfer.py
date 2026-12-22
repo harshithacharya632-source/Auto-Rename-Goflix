@@ -184,7 +184,7 @@ async def prewarm(client):
     """Open the connections at startup so the first file does not wait for them."""
     try:
         pool = await get_pool(client, await client.storage.dc_id())
-        print(f"Fast transfer ready: {pool.size} connections")
+        print(f"Fast transfer ready: {pool.size} connections to Telegram DC{pool.dc_id}", flush=True)
     except Exception as e:
         print(f"Fast transfer could not start, normal speed will be used: {e!r}")
 
@@ -236,6 +236,7 @@ async def fast_upload(client, pool, path, progress=None, progress_args=(), worke
     workers = max(1, min(int(workers or getattr(Config, "UPLOAD_WORKERS", 16)), total_parts))
     loop = asyncio.get_running_loop()
     state = {"next": 0, "sent": 0}
+    t0 = time.monotonic()
 
     async def report():
         if progress:
@@ -267,6 +268,9 @@ async def fast_upload(client, pool, path, progress=None, progress_args=(), worke
             t.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         raise
+    secs = max(time.monotonic() - t0, 0.001)
+    print(f"[speed] upload {file_size / 1048576:.0f} MB in {secs:.0f}s = {file_size / 1048576 / secs:.1f} MB/s "
+          f"(DC{pool.dc_id}, {workers} workers, {pool.size} connections)", flush=True)
     return raw.types.InputFileBig(id=file_id, parts=total_parts, name=os.path.basename(path))
 
 
