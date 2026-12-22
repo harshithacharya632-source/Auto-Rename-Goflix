@@ -320,7 +320,7 @@ async def apply_metadata(path, meta, on_bytes, info=None, on_engine=None):
 
         _, err, _ = await asyncio.gather(read_progress(), proc.stderr.read(), proc.wait())
         if proc.returncode == 0 and os.path.exists(tmp) and os.path.getsize(tmp) > 0:
-            os.replace(tmp, path)
+            await asyncio.to_thread(os.replace, tmp, path)     # can take long on a slow disk
             return True
         logger.warning(f"ffmpeg metadata failed: {err.decode('utf-8', 'ignore')[-300:]}")
         if not METADATA_FAST and ext.lower() == ".mkv" and info and shutil.which("mkvpropedit"):
