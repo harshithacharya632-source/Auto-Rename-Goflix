@@ -218,7 +218,7 @@ def build_panel(uid):
 # -------------------------------------------------------------
 PANEL_DELAY = 0.5           # short wait first, so stage changes that happen together make ONE edit
 PANEL_MIN_GAP = 3           # one user's panel is never edited more often than this (seconds)
-REFRESH_COOLDOWN = 5        # seconds between two accepted clicks on the Refresh button
+REFRESH_COOLDOWN = 3        # seconds between two accepted clicks on the Refresh button
 
 _panel_last_edit = {}       # uid -> when the panel was last edited
 _panel_pending = {}         # uid -> the automatic refresh that is already scheduled
@@ -538,6 +538,14 @@ async def all_clear(client, message: Message):
 # -------------------------------------------------------------
 # PANEL BUTTONS  (Refresh has a cooldown; the panel also refreshes itself on every stage change)
 # -------------------------------------------------------------
+async def _answer(query, text=None):
+    """A late or failed popup must never stop the real work of a button."""
+    try:
+        await query.answer(text)
+    except Exception as e:
+        logger.info(f"button popup not sent: {e!r}")
+
+
 @Client.on_callback_query(filters.regex(r"^(refresh_tasks|ctask_\d+)$"), group=-1)
 async def task_buttons(client, query: CallbackQuery):
     uid = query.from_user.id
@@ -546,28 +554,29 @@ async def task_buttons(client, query: CallbackQuery):
             wait = REFRESH_COOLDOWN - (time.time() - _refresh_clicked.get(uid, 0))
             if wait > 0:
                 # a small popup, not a chat message, so nothing piles up when someone taps fast
-                await query.answer(f"⏳ Don't spam! Wait {math.ceil(wait)}s and try again.")
+                await _answer(query, f"⏳ Don't spam! Wait {math.ceil(wait)}s and try again.")
             else:
                 _refresh_clicked[uid] = time.time()
+                # answer the tap FIRST: the button reacts at once, the list is redrawn after it
+                await _answer(query, "♻️ Refreshing...")
                 text, kb = build_panel(uid)
                 try:
                     await query.message.edit_text(text, reply_markup=kb, parse_mode=ParseMode.HTML)
                     _panel_last_edit[uid] = time.time()
-                    await query.answer()
                 except MessageNotModified:
-                    await query.answer("Already up to date ✅")
+                    pass
                 except FloodWait as e:
-                    await query.answer(f"⏳ Too fast, wait {e.value}s", show_alert=True)
+                    _panel_last_edit[uid] = time.time() + e.value
         else:
             task = MANAGER.get(uid, int(query.data.split("_", 1)[1]))
             if not task:
-                await query.answer("Task already finished", show_alert=True)
+                await _answer(query, "Task already finished")
             else:
                 task.cancel()
+                await _answer(query, "⛔ Task cancelled")
                 await task_store.remove(task.key)
-                await query.answer("⛔ Task cancelled")
-    except Exception as e:
-        logger.warning(f"task button error: {e!r}")
+    except Exception:
+        logger.warning("task button error", exc_info=True)     # full details, to find the cause
     raise StopPropagation
 
 
