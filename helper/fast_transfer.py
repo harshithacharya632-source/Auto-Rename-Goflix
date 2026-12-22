@@ -43,7 +43,7 @@ START_TIMEOUT = 45                  # seconds to open one connection before givi
 PART_RETRIES = 6
 PENALTY_SECONDS = 20                # a connection that just failed or hung is skipped for this long
 SLOW_CALL = 10                      # a request cancelled after this many seconds means a hung connection
-REQUEST_TIMEOUT = float(os.environ.get("FAST_REQUEST_TIMEOUT", "15"))   # no answer for this long = dead connection: restart it
+REQUEST_TIMEOUT = float(os.environ.get("FAST_REQUEST_TIMEOUT", "30"))   # no answer for this long = dead connection: restart it
 
 
 # -------------------------------------------------------------
@@ -106,12 +106,26 @@ class MediaPool:
         task.add_done_callback(self._tasks.discard)
 
     async def _do_restart(self, session):
+        """
+        Replaces a dead connection with a new one. Restarting the same object can collide with
+        Pyrogram's own restart ("read() called while another coroutine is already waiting").
+        """
         sid = id(session)
         try:
-            logger.warning(f"fast transfer: a connection to DC{self.dc_id} stopped answering, restarting it")
-            await asyncio.wait_for(session.restart(), START_TIMEOUT + 10)
+            logger.warning(f"fast transfer: a connection to DC{self.dc_id} stopped answering, replacing it")
+            fresh = Session(session.client, session.dc_id, session.auth_key, session.test_mode, is_media=True)
+            if not await _start_session(fresh):
+                self._bad_until[sid] = time.monotonic() + 60
+                return
+            self.sessions[self.sessions.index(session)] = fresh
+            self._busy[id(fresh)] = 0
+            self._bad_until[id(fresh)] = 0.0
+            try:
+                await asyncio.wait_for(session.stop(), START_TIMEOUT)
+            except Exception as e:
+                logger.warning(f"fast transfer: old connection did not close cleanly ({e!r})")
         except Exception as e:
-            logger.warning(f"fast transfer: could not restart that connection ({e!r}), skipping it for a while")
+            logger.warning(f"fast transfer: could not replace that connection ({e!r}), skipping it for a while")
             self._bad_until[sid] = time.monotonic() + 60
         finally:
             self._restarting.discard(sid)
