@@ -122,11 +122,13 @@ async def fast_download(client, media, path, on_bytes, workers=16):
             f.truncate(size)
         _save_state(path, size, done_blocks)
 
+    pool = None
     try:
-        await get_pool(client, fid.dc_id)
+        pool = await get_pool(client, fid.dc_id)
     except Exception as e:
         logger.warning(f"extra connections not available ({e!r}), using the single normal connection")
 
+    stalls0 = getattr(pool, "stalls", 0)
     loop = asyncio.get_running_loop()
     blocks = asyncio.Queue()
     for start in range(0, total_chunks, BLOCK):
@@ -224,5 +226,5 @@ async def fast_download(client, media, path, on_bytes, workers=16):
     secs = max(time.monotonic() - t0, 0.001)
     new_mb = (size - resumed) / 1048576
     print(f"[speed] download {new_mb:.0f} MB in {secs:.0f}s = {new_mb / secs:.1f} MB/s "
-          f"(DC{fid.dc_id}, {n} workers)", flush=True)
+          f"(DC{fid.dc_id}, {n} workers, {getattr(pool, 'stalls', 0) - stalls0} dead connections restarted)", flush=True)
     return path
