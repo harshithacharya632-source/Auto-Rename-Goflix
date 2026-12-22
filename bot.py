@@ -90,6 +90,16 @@ ADMIN_COMMANDS = [
 # 𝐓𝐆 𝐈𝐃 : @𝐂𝐋𝐔𝐓𝐂𝐇𝟎𝟎𝟖
 # 𝐀𝐍𝐘 𝐈𝐒𝐒𝐔𝐄𝐒 𝐎𝐑 𝐀𝐃𝐃𝐈𝐍𝐆 𝐌𝐎𝐑𝐄 𝐓𝐇𝐈𝐍𝐆𝐬 𝐂𝐀𝐍 𝐂𝐎𝐍𝐓𝐀𝐂𝐓 𝐌𝐄
 # --
+async def watch_lag():
+    """Writes a log line when the bot could not react for a while (slow buttons)."""
+    while True:
+        started = time.monotonic()
+        await asyncio.sleep(1)
+        late = time.monotonic() - started - 1
+        if late >= 1:
+            print(f"[lag] bot was frozen for {late:.1f}s", flush=True)
+
+
 class Bot(Client):
     def __init__(self):
         extra = {}
@@ -125,6 +135,7 @@ class Bot(Client):
     async def start(self):
         await super().start()
         fast_transfer.install(self)
+        self._lag_watch = asyncio.create_task(watch_lag())
         self._warmup = asyncio.create_task(fast_transfer.prewarm(self))
         if self.premium_client:
             await self.premium_client.start()
