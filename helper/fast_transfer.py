@@ -43,6 +43,7 @@ START_TIMEOUT = 45                  # seconds to open one connection before givi
 PART_RETRIES = 6
 PENALTY_SECONDS = 20                # a connection that just failed or hung is skipped for this long
 SLOW_CALL = 10                      # a request cancelled after this many seconds means a hung connection
+REQUEST_TIMEOUT = float(os.environ.get("FAST_REQUEST_TIMEOUT", "15"))   # no answer for this long = dead connection: restart it
 
 
 # -------------------------------------------------------------
@@ -66,6 +67,9 @@ class MediaPool:
         self._bad_until = {id(s): 0.0 for s in self.sessions}
         self._turn = 0
         self._gate = asyncio.Semaphore(max(1, len(self.sessions) * per_connection))
+        self._restarting = set()            # connections being restarted right now (not used meanwhile)
+        self._tasks = set()
+        self.stalls = 0                     # how many times a connection stopped answering
 
     @property
     def size(self):
@@ -85,11 +89,32 @@ class MediaPool:
         connection, and if that one is hung every retry would hit it again.
         """
         now = time.monotonic()
-        usable = [s for s in self.sessions if self._bad_until[id(s)] <= now] or self.sessions
+        alive = [s for s in self.sessions if id(s) not in self._restarting] or self.sessions
+        usable = [s for s in alive if self._bad_until[id(s)] <= now] or alive
         least = min(self._busy[id(s)] for s in usable)
         ties = [s for s in usable if self._busy[id(s)] == least]
         self._turn += 1
         return ties[self._turn % len(ties)]
+
+    def _restart(self, session):
+        sid = id(session)
+        if sid in self._restarting:
+            return
+        self._restarting.add(sid)
+        task = asyncio.get_running_loop().create_task(self._do_restart(session))
+        self._tasks.add(task)
+        task.add_done_callback(self._tasks.discard)
+
+    async def _do_restart(self, session):
+        sid = id(session)
+        try:
+            logger.warning(f"fast transfer: a connection to DC{self.dc_id} stopped answering, restarting it")
+            await asyncio.wait_for(session.restart(), START_TIMEOUT + 10)
+        except Exception as e:
+            logger.warning(f"fast transfer: could not restart that connection ({e!r}), skipping it for a while")
+            self._bad_until[sid] = time.monotonic() + 60
+        finally:
+            self._restarting.discard(sid)
 
     async def invoke(self, query, *args, **kwargs):
         async with self._gate:
@@ -98,9 +123,16 @@ class MediaPool:
             self._busy[sid] += 1
             started = time.monotonic()
             try:
-                return await session.invoke(query, *args, **kwargs)
+                return await asyncio.wait_for(session.invoke(query, *args, **kwargs), REQUEST_TIMEOUT)
             except RPCError:
                 raise                       # Telegram answered, so the connection itself is fine
+            except asyncio.TimeoutError:
+                # the connection stopped answering (silently dead): do not keep sending requests into
+                # it for the next 20 s and then again and again, restart it and use the others
+                self.stalls += 1
+                self._bad_until[sid] = time.monotonic() + PENALTY_SECONDS
+                self._restart(session)
+                raise
             except asyncio.CancelledError:
                 if time.monotonic() - started >= SLOW_CALL:     # gave up on a hung request
                     self._bad_until[sid] = time.monotonic() + PENALTY_SECONDS
@@ -237,6 +269,7 @@ async def fast_upload(client, pool, path, progress=None, progress_args=(), worke
     loop = asyncio.get_running_loop()
     state = {"next": 0, "sent": 0}
     t0 = time.monotonic()
+    stalls0 = pool.stalls
 
     async def report():
         if progress:
@@ -270,7 +303,7 @@ async def fast_upload(client, pool, path, progress=None, progress_args=(), worke
         raise
     secs = max(time.monotonic() - t0, 0.001)
     print(f"[speed] upload {file_size / 1048576:.0f} MB in {secs:.0f}s = {file_size / 1048576 / secs:.1f} MB/s "
-          f"(DC{pool.dc_id}, {workers} workers, {pool.size} connections)", flush=True)
+          f"(DC{pool.dc_id}, {workers} workers, {pool.size} connections, {pool.stalls - stalls0} dead connections restarted)", flush=True)
     return raw.types.InputFileBig(id=file_id, parts=total_parts, name=os.path.basename(path))
 
 
