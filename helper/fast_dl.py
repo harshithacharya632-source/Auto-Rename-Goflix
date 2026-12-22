@@ -12,6 +12,8 @@ from helper.fast_transfer import get_pool
 
 logger = logging.getLogger(__name__)
 
+_announced_dc = set()     # print each Telegram data center only the first time it is used
+
 CHUNK = 1024 * 1024      # Telegram get_file chunk used by Pyrogram
 BLOCK = 4                # chunks per work item (4 MB)
 BLOCK_RETRIES = 8        # tries in a row WITHOUT any progress before a block gives up
@@ -92,6 +94,10 @@ async def fast_download(client, media, path, on_bytes, workers=16):
     """
     fid = FileId.decode(media.file_id)
     size = int(media.file_size or 0)
+    t0 = time.monotonic()
+    if fid.dc_id not in _announced_dc:
+        _announced_dc.add(fid.dc_id)
+        print(f"[speed] files are stored on Telegram DC{fid.dc_id}", flush=True)
     if size <= 0:
         raise ValueError("unknown file size")
 
@@ -130,6 +136,7 @@ async def fast_download(client, media, path, on_bytes, workers=16):
     got = sum(block_bytes(s) for s in done_blocks)
     if got:
         on_bytes(got)
+    resumed = got
 
     last_save = 0.0
 
@@ -214,4 +221,8 @@ async def fast_download(client, media, path, on_bytes, workers=16):
     if got != size:
         raise IOError(f"incomplete download {got}/{size}")
     _save_state(path, size, done_blocks, complete=True)
+    secs = max(time.monotonic() - t0, 0.001)
+    new_mb = (size - resumed) / 1048576
+    print(f"[speed] download {new_mb:.0f} MB in {secs:.0f}s = {new_mb / secs:.1f} MB/s "
+          f"(DC{fid.dc_id}, {n} workers)", flush=True)
     return path
